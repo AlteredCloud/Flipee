@@ -6,13 +6,19 @@ permissions:
   contents: read
 jobs:
   draw:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-26-intel, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: |
+          NEW=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$NEW" ] && export DEVELOPER_DIR="$NEW/Contents/Developer"
           xcodebuild -version
-          DEV=$(xcode-select -p)
+          DEV="${DEVELOPER_DIR:-$(xcode-select -p)}"
           TOOL="$DEV/../Applications/Icon Composer.app/Contents/Executables/ictool"
           [ -x "$TOOL" ] || TOOL=$(find "$DEV/.." /Applications -name ictool -type f 2>/dev/null | head -1)
           echo "tool: $TOOL"; "$TOOL" --version || true
