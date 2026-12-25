@@ -1,6 +1,8 @@
 name: Build iPhone app
 on:
   push:
+    # Editing the README should not publish a new version of the app.
+    paths-ignore: ['**.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,14 +14,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift --version && swift test
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel # The newer Macs often have a long line.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Make the Xcode project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Build
         run: |
           set -o pipefail
@@ -36,6 +40,9 @@ jobs:
           plutil -p Payload/Flipee.app/Info.plist | grep -E 'Identifier|DisplayName|BundleVersion|MinimumOS|DTXcode|IconName'
           lipo -info Payload/Flipee.app/Flipee
           ls -lh Flipee.ipa; ls Payload/Flipee.app
+          xcrun assetutil --info Payload/Flipee.app/Assets.car > assets.json
+          grep -oE '"(AssetType|Name|RenditionName)" : "[^"]*"' assets.json | sort | uniq -c
+          grep -q 'Icon ImageStack\|IconImageStack\|IconGroup' assets.json || { echo 'The layered icon is missing.'; exit 1; }
       - name: Pack the zip for his PC
         run: |
           echo "{\"build\": ${{ github.run_number }}, \"sha256\": \"$(shasum -a 256 Flipee.ipa | cut -d' ' -f1)\"}" > version.json
@@ -56,14 +63,16 @@ jobs:
   screenshots:
     # Not needed to publish, and GitHub is often short on Macs.
     if: github.ref != 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-26-intel # The newer Macs often have a long line.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Make the Xcode project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Take screenshots in a simulator
         run: |
           xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Debug \
@@ -87,6 +96,9 @@ jobs:
           xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo --sold
           sleep 12
           xcrun simctl io "$ID" screenshot shots/answer.png
+          xcrun simctl terminate "$ID" com.flipee.app
+          sleep 5
+          xcrun simctl io "$ID" screenshot shots/home.png
       - name: Print small copies so they can be viewed from the log
         run: |
           for f in shots/*.png; do

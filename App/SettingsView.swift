@@ -59,7 +59,7 @@ struct SettingsView: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(Color.denim)
+        .tint(Color.accent)
     }
 
     private func number(_ label: String, _ unit: String, _ value: Binding<Double>) -> some View {
