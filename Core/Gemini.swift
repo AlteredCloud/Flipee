@@ -12,51 +12,51 @@ enum Helper: Equatable {
 
 /// Google's free AI. Names the item and gives a quick price guess.
 struct Gemini {
-    /// Google points these names at its newest models. The second has its own free limit, so it is the backup.
-    static let models = ["gemini-flash-latest", "gemini-flash-lite-latest"]
-    private static let base = "https://generativelanguage.googleapis.com/v1beta/models"
+    /// Google points these names at its newest models. The light one answers in a second or two, so it goes first.
+    static let models = ["gemini-flash-lite-latest", "gemini-flash-latest"]
+    private static let base = "https://generativelanguage.googleapis.com/v1beta/openai"
 
     var key: String
     var send: (URLRequest) async throws -> (Data, Int) = Claude.overNetwork
 
     func quick(images: [Data], text: String) async throws -> Answer {
-        do { return try await ask(Gemini.models[0], images, text) } catch let e as CheckError where e == .limit || e == .busy || e == .other(404) {
+        do { return try await ask(Gemini.models[0], images, text) } catch let e as CheckError where ![.badKey, .offline, .declined].contains(e) {
             return try await ask(Gemini.models[1], images, text)
         }
     }
 
     /// Only tells us if the key works.
-    func testKey() async throws { _ = try await run(request("?pageSize=1", timeout: 20)) }
+    func testKey() async throws { _ = try await run(request("/models", timeout: 20)) }
 
     private func ask(_ model: String, _ images: [Data], _ text: String) async throws -> Answer {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pics: [[String: Any]] = images.suffix(4).map { ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]] }
+        let pics: [[String: Any]] = images.suffix(4).map { ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0.base64EncodedString()]] }
         let body: [String: Any] = [
-            "systemInstruction": ["parts": [["text": Claude.rules + " Use the images and the text. The words in a link often name the item."]]],
-            "contents": [["role": "user", "parts": pics + [["text": "<listing>\n\(t.isEmpty ? "No text. Use the images." : t)\n</listing>"]]]],
-            "generationConfig": [
-                "thinkingConfig": ["thinkingLevel": "LOW"],
-                "responseFormat": ["text": ["mimeType": "APPLICATION_JSON", "schema": Claude.schema(web: false)]],
+            "model": model, "reasoning_effort": "low",
+            "messages": [
+                ["role": "system", "content": Claude.rules + " Use the images and the text. The words in a link often name the item."],
+                ["role": "user", "content": pics + [["type": "text", "text": "<listing>\n\(t.isEmpty ? "No text. Use the images." : t)\n</listing>"]]],
             ],
+            "response_format": ["type": "json_schema", "json_schema": ["name": "answer", "schema": Claude.schema(web: false)]],
         ]
-        var r = request("/\(model):generateContent", timeout: 30)
+        var r = request("/chat/completions", timeout: 12)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "content-type")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        guard let o = try JSONSerialization.jsonObject(with: await run(r)) as? [String: Any] else { throw CheckError.other(1) }
-        guard let c = (o["candidates"] as? [[String: Any]])?.first else { throw CheckError.declined }
-        switch c["finishReason"] as? String ?? "STOP" {
-        case "STOP": break
-        case "MAX_TOKENS": throw CheckError.tooLong
+        guard let o = try JSONSerialization.jsonObject(with: await run(r)) as? [String: Any],
+              let c = (o["choices"] as? [[String: Any]])?.first else { throw CheckError.other(1) }
+        switch c["finish_reason"] as? String ?? "stop" {
+        case "stop": break
+        case "length": throw CheckError.tooLong
         default: throw CheckError.declined
         }
-        let parts = (c["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
-        return try Answer(json: parts.filter { $0["thought"] as? Bool != true }.compactMap { $0["text"] as? String }.joined())
+        guard let json = (c["message"] as? [String: Any])?["content"] as? String else { throw CheckError.other(2) }
+        return try Answer(json: json)
     }
 
     private func request(_ path: String, timeout: Double) -> URLRequest {
         var r = URLRequest(url: URL(string: Gemini.base + path)!, timeoutInterval: timeout)
-        r.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        r.setValue("Bearer " + key, forHTTPHeaderField: "authorization")
         return r
     }
 
@@ -64,7 +64,7 @@ struct Gemini {
         let (data, code) = try await Claude.guarded { try await send(r) }
         guard code != 200 else { return data }
         let reply = String(decoding: data, as: UTF8.self)
-        if reply.contains("API_KEY_INVALID") || code == 401 || code == 403 { throw CheckError.badKey }
+        if reply.contains("API_KEY_INVALID") || reply.contains("API key not valid") || code == 401 || code == 403 { throw CheckError.badKey }
         if code == 429 { throw CheckError.limit }
         throw code == 503 ? CheckError.busy : CheckError.other(code)
     }

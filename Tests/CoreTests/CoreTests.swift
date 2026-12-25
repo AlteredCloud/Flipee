@@ -113,20 +113,20 @@ final class CoreTests: XCTestCase {
 
     func testGemini() async throws {
         XCTAssertEqual([Helper(key: ""), Helper(key: "AIzaX"), Helper(key: "sk-ant-x")], [.none, .google, .claude])
-        var urls: [String] = []
-        func reply(_ text: String, _ finish: String = "STOP") -> Data {
-            try! JSONSerialization.data(withJSONObject: ["candidates": [["finishReason": finish, "content": ["parts": [["text": "hm", "thought": true], ["text": text]]]]]])
+        var models: [String] = []
+        func reply(_ text: String, _ finish: String = "stop") -> Data {
+            try! JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": text]]]])
         }
         let g = Gemini(key: "k") { r in
-            urls.append(r.url!.absoluteString)
-            return urls.count == 1 ? (Data("{}".utf8), 429) : (reply(self.good), 200)
+            models.append((try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: Any])["model"] as! String)
+            return models.count == 1 ? (Data("{}".utf8), 429) : (reply(self.good), 200)
         }
         let a = try await g.quick(images: [Data([1])], text: "")
-        XCTAssertEqual(a.good, Range3(40, 55, 70)); XCTAssertEqual(urls.count, 2); XCTAssertTrue(urls[1].contains("flash-lite"))
+        XCTAssertEqual(a.good, Range3(40, 55, 70)); XCTAssertEqual(models, Gemini.models)
         for (code, body, want) in [(400, "API_KEY_INVALID", CheckError.badKey), (429, "", .limit), (503, "", .busy), (500, "", .other(500))] {
             do { _ = try await Gemini(key: "k") { _ in (Data(body.utf8), code) }.quick(images: [], text: "x"); XCTFail() } catch { XCTAssertEqual(error as? CheckError, want) }
         }
-        do { _ = try await Gemini(key: "k") { _ in (reply("", "SAFETY"), 200) }.quick(images: [], text: "x"); XCTFail() } catch { XCTAssertEqual(error as? CheckError, .declined) }
+        do { _ = try await Gemini(key: "k") { _ in (reply("", "content_filter"), 200) }.quick(images: [], text: "x"); XCTFail() } catch { XCTAssertEqual(error as? CheckError, .declined) }
     }
 
     func reply(_ stop: String, _ blocks: [[String: Any]], container: String? = nil) -> Data {
