@@ -5,13 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
   build:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Test the price logic
-        run: swift test
       - name: Make the Xcode project
         run: |
           brew install xcodegen
@@ -27,8 +31,26 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Flipee.app Payload/
           zip -qry Flipee.ipa Payload
+      - name: Pack the zip for his PC
+        run: |
+          cp Flipee.ipa Install/files/
+          cd Install && zip -qr ../Flipee-installer.zip . && cd ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flipee
+          path: |
+            Flipee-installer.zip
+            Flipee.ipa
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
       - name: Take screenshots in a simulator
-        continue-on-error: true
         run: |
           xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build -quiet
@@ -42,17 +64,10 @@ jobs:
             sleep 8
             xcrun simctl io "$ID" screenshot shots/$look.png
           done
-      - name: Pack the zip for his PC
-        run: |
-          cp Flipee.ipa Install/files/
-          cd Install && zip -qr ../Flipee-installer.zip . && cd ..
       - uses: actions/upload-artifact@v4
         with:
-          name: Flipee
-          path: |
-            Flipee-installer.zip
-            Flipee.ipa
-            shots
+          name: screenshots
+          path: shots
   try-installer:
     needs: build
     runs-on: windows-latest

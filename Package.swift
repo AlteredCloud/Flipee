@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "Core",
+    platforms: [.macOS(.v14), .iOS(.v17)],
     targets: [
         .target(name: "Core", path: "Core"),
         .testTarget(name: "CoreTests", dependencies: ["Core"], path: "Tests/CoreTests"),
