@@ -7,7 +7,7 @@ struct Source: Codable, Equatable, Hashable {
 
 struct Item: Codable, Identifiable, Equatable {
     enum Stage: String, Codable { case reading, web, quick, done, failed }
-    enum Basis: String, Codable { case sold, asking, memory, example }
+    enum Basis: String, Codable { case sold, asking, memory, picked, example }
 
     var id = UUID()
     var added = Date()
@@ -37,15 +37,17 @@ struct Item: Codable, Identifiable, Equatable {
         if !problem.isEmpty { return problem }
         let base: String
         switch stage {
-        case .reading: return "Claude is reading it..."
+        case .reading: return "Reading it..."
         case .web: return "Quick guess shown. Checking web prices now..."
         case .failed: return "Try again, or type the title instead."
-        case .quick: base = "Quick guess from memory. Check real prices before spending much."
+        case .quick where prices == nil: return "Next, see what it really sold for."
+        case .quick: base = "Quick guess. Check sold prices before spending much."
         case .done:
             switch basis {
             case .sold: base = "Based on sold prices found on the web."
             case .asking: base = "Based on asking prices, adjusted down. Few sold prices turned up."
             case .memory: base = "The web had little on this one, so treat it as a rough guess."
+            case .picked: return "Based on the sold price you entered."
             case .example: return "Made-up numbers. Check a screenshot to see a real one."
             }
         }
@@ -67,6 +69,21 @@ struct Item: Codable, Identifiable, Equatable {
         confidence = a.confidence
         warnings = a.warnings
     }
+
+    /// Uses a real sold price he picked. Other conditions keep their distance from it.
+    mutating func setSold(_ v: Double) {
+        guard v > 0 else { return }
+        if let p = prices, basis != .picked || p.good != p.worn {
+            let k = v / p[condition].typical
+            func scaled(_ r: Range3) -> Range3 { Range3(r.low * k, r.typical * k, r.high * k) ?? r }
+            prices = Prices(new: scaled(p.new), good: scaled(p.good), worn: scaled(p.worn))
+        } else if let one = Range3(v, v, v) {
+            prices = Prices(new: one, good: one, worn: one)
+        }
+        (basis, stage, problem, sources) = (.picked, .done, "", [])
+    }
+
+    var soldURL: URL? { links.first?.1 }
 
     var links: [(String, URL)] {
         var ok = CharacterSet.urlQueryAllowed

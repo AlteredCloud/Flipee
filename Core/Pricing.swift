@@ -68,6 +68,7 @@ struct Rules: Codable, Equatable {
     var shops = Shop.allCases
     var autoWeb = true
     var webPerDay = 25
+    var hideTip = false
 }
 
 enum Verdict: Equatable {
@@ -122,7 +123,8 @@ struct Sums: Equatable {
             return most > 0 ? "Add the asking price for a yes or no." : "There is not enough profit in this one under your rules."
         }
         func gain(_ n: Double) -> String { n >= 0 ? "clear about \(usd(n))" : "lose about \(usd(-n))" }
-        return "At \(usd(cost)) shipped you'd \(gain(win)) on \(shop.name). If it only sells at the low end, you'd \(gain(winLow))."
+        let main = "At \(usd(cost)) shipped you'd \(gain(win)) on \(shop.name)."
+        return range.low == range.typical ? main : main + " If it only sells at the low end, you'd \(gain(winLow))."
     }
 }
 

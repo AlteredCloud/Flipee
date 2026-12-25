@@ -3,7 +3,6 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var key = ""
     @State private var result = ""
     @State private var testing = false
 
@@ -12,15 +11,22 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    if store.hasKey {
-                        Label("Key saved on this phone", systemImage: "checkmark.circle.fill")
-                        Button("Remove key", role: .destructive) { store.setKey(""); result = "" }
+                    if store.helper == .none {
+                        Link("1. Get your free key from Google", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                        HStack {
+                            Text(testing ? "Testing it..." : "2. Copy it, then tap Paste")
+                            Spacer()
+                            PasteButton(payloadType: String.self) { found in Task { @MainActor in saveKey(found.first ?? "") } }
+                                .labelStyle(.titleOnly).disabled(testing)
+                        }
                     } else {
-                        SecureField("Paste key (starts with sk-ant)", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button(testing ? "Testing..." : "Save key", action: saveKey).disabled(key.isEmpty || testing)
+                        Label(store.helper == .claude ? "Claude key saved" : "Google key saved", systemImage: "checkmark.circle.fill")
+                        Button("Remove key", role: .destructive) { store.setKey(""); result = "" }
                     }
                     if !result.isEmpty { Text(result).font(.subheadline) }
-                } header: { Text("Claude key") } footer: { Text("Every check is billed to the account this key came from. The quick look is cheap. The web check costs more.") }
+                } header: { Text("Faster answers (optional)") } footer: {
+                    Text("Flipee works without this. With a key it names the item and guesses the price by itself. Google's free plan has a daily limit, and Google can use what you send to improve its products. A paid Claude key works here too, and also looks up sold prices for you. Keys stay on this phone.")
+                }
 
                 Section("Your rules") {
                     number("Least profit", "$", $store.rules.minProfit)
@@ -36,16 +42,18 @@ struct SettingsView: View {
                 } header: { Text("Apps you sell on") } footer: {
                     Text("US seller fees from fee guides, December 2026. Not confirmed with each app, and eBay's clothing rate is the least certain. Fees on shipping and tax are not included.")
                 }
-                Section {
-                    Toggle("Check web prices on every item", isOn: $store.rules.autoWeb)
-                    Stepper("Up to \(store.rules.webPerDay) web checks a day", value: $store.rules.webPerDay, in: 0...200, step: 5)
-                } header: { Text("Web prices") }
+                if store.helper == .claude {
+                    Section {
+                        Toggle("Check web prices on every item", isOn: $store.rules.autoWeb)
+                        Stepper("Up to \(store.rules.webPerDay) web checks a day", value: $store.rules.webPerDay, in: 0...200, step: 5)
+                    } header: { Text("Web prices") }
+                }
                 Section {
                     Text("1. In the Shortcuts app, make a new shortcut.")
                     Text("2. Add the action Take Screenshot.")
                     Text("3. Add the Flipee action Check a screenshot.")
                     Text("4. In iPhone Settings, open Accessibility, Touch, Back Tap, and pick that shortcut.")
-                } header: { Text("Price check from any app") } footer: { Text("Then tap the back of the phone on a listing and the answer shows on top of it.") }
+                } header: { Text("Price check from any app") } footer: { Text("Then tap the back of the phone on a listing and the answer shows on top of it. This one needs a key.") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -59,16 +67,17 @@ struct SettingsView: View {
         }
     }
 
-    private func saveKey() {
-        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func saveKey(_ pasted: String) {
+        let k = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard k.count > 20, !k.contains(where: \.isWhitespace) else { result = "That does not look like a key. Copy it again."; return }
         testing = true
         Task {
             defer { testing = false }
             do {
-                try await Claude(key: k).testKey()
+                if Helper(key: k) == .claude { try await Claude(key: k).testKey() } else { try await Gemini(key: k).testKey() }
                 store.setKey(k)
-                (key, result) = ("", "It works. You're ready to check items.")
-            } catch { result = (error as? CheckError ?? .other(0)).say.replacingOccurrences(of: " Check it in Settings.", with: "") }
+                result = "It works. You're all set."
+            } catch { result = error as? CheckError == .badKey ? "That key did not work. Copy it again." : (error as? CheckError ?? .other(0)).say }
         }
     }
 }

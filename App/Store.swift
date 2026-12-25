@@ -12,7 +12,9 @@ final class Store {
     var currentID: UUID?
     var rules = Rules() { didSet { if rules != oldValue { save() } } }
     var note = ""
-    private(set) var hasKey: Bool
+    private(set) var helper: Helper
+    /// Shows the sold listings for the current item.
+    var showSold = false
 
     @ObservationIgnored private var photos: [UUID: [Data]] = [:]
     @ObservationIgnored private var work: [UUID: Task<Void, Never>] = [:]
@@ -22,13 +24,13 @@ final class Store {
     var showsExample: Bool { !items.contains { $0.id == currentID } }
 
     private init() {
-        hasKey = !Keychain.key.isEmpty
+        helper = Helper(key: Keychain.key)
         guard let d = try? Data(contentsOf: Self.file), let s = try? JSONDecoder().decode(Saved.self, from: d) else { return }
         items = s.items.map { old in
             var i = old
             if i.busy {
-                i.stage = i.prices == nil ? .failed : .quick
-                i.problem = i.prices == nil ? "This check was interrupted." : "The web check was interrupted."
+                i.stage = i.prices == nil && i.name.isEmpty ? .failed : .quick
+                i.problem = "This check was interrupted."
             }
             return i
         }
@@ -41,21 +43,22 @@ final class Store {
     func start(images: [Data], text: String) {
         let t = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         guard !images.isEmpty || !t.isEmpty else { note = "Add a screenshot or type a title first."; return }
-        guard hasKey else { note = CheckError.noKey.say; return }
         if images.isEmpty, linkHasNoName(t) {
             note = "That link has no item name in it, and the app can't open links. Use a screenshot."
             return
         }
         let i = add(images: images, text: t)
-        run(i.id) { await self.quick(i.id); await self.webIfWanted(i.id) }
+        check(i.id)
     }
+
+    private func check(_ id: UUID) { run(id) { await self.quick(id); await self.webIfWanted(id) } }
 
     /// Used by the shortcut: one fast look only, because iOS gives shortcuts little time.
     func quickCheck(image: Data) async throws -> Item {
-        guard hasKey else { throw CheckError.noKey }
+        guard helper != .none else { throw CheckError.noKey }
         guard let jpeg = await Photo.shrink(image) else { throw CheckError.nothing }
         let i = add(images: [jpeg], text: "")
-        await quick(i.id)
+        await quick(i.id, open: false)
         guard let done = items.first(where: { $0.id == i.id }), done.prices != nil else {
             throw lastError[i.id] ?? CheckError.nothing
         }
@@ -68,13 +71,13 @@ final class Store {
         guard !showsExample, !new.isEmpty else { return }
         let id = current.id
         photos[id, default: []] += new
-        run(id) { await self.quick(id); await self.webIfWanted(id) }
+        check(id)
     }
 
     func again() {
         let i = current
-        if i.prices != nil { run(i.id) { await self.web(i.id) } }
-        else if !i.text.isEmpty || photos[i.id]?.isEmpty == false { run(i.id) { await self.quick(i.id); await self.webIfWanted(i.id) } }
+        if i.prices != nil, helper == .claude { run(i.id) { await self.web(i.id) } }
+        else if !i.text.isEmpty || photos[i.id]?.isEmpty == false { check(i.id) }
         else { note = "The photo is gone after closing the app. Add it again." }
     }
 
@@ -102,19 +105,48 @@ final class Store {
         }
     }
 
-    private func quick(_ id: UUID) async {
+    private func quick(_ id: UUID, open: Bool = true) async {
         change(id) { $0.stage = .reading; $0.problem = "" }
         guard let i = items.first(where: { $0.id == id }) else { return }
+        let key = Keychain.key, pics = photos[id] ?? []
+        guard helper != .none else { await readOnPhone(i, because: nil, open: open); return }
         do {
-            let a = try await Claude(key: Keychain.key).quick(images: photos[id] ?? [], text: i.text)
+            let a = try await helper == .claude ? Claude(key: key).quick(images: pics, text: i.text) : Gemini(key: key).quick(images: pics, text: i.text)
             guard !Task.isCancelled else { return }
             try update(id) { try $0.take(a); $0.stage = .quick; $0.basis = .memory; $0.sources = [] }
+        } catch let e as CheckError where e != .nothing {
+            await readOnPhone(i, because: e, open: open)
         } catch { fail(id, error) }
         save()
     }
 
+    /// Needs no key and has no limit. Finds the title and price, then shows him real sold listings.
+    private func readOnPhone(_ i: Item, because e: CheckError?, open: Bool) async {
+        let pics = photos[i.id] ?? []
+        let found = pics.isEmpty ? Listing(title: searchWords(i.text)) : await Reader.read(pics)
+        guard !Task.isCancelled else { return }
+        if let e { lastError[i.id] = e }
+        let words = found.title.isEmpty ? i.search : found.title
+        change(i.id) {
+            guard !words.isEmpty else {
+                $0.stage = .failed
+                $0.problem = "Could not find a title in that picture. Type what the item is below."
+                return
+            }
+            if $0.name.isEmpty { $0.name = words }
+            if $0.search.isEmpty { $0.search = words }
+            if !$0.askSet { $0.ask = found.ask ?? $0.ask }
+            if !$0.shippingSet { $0.shipping = found.shipping ?? $0.shipping }
+            $0.stage = .quick
+            $0.problem = e.map { "\($0.say) You can still see what it sold for." } ?? ""
+        }
+        save()
+        if open, !words.isEmpty, currentID == i.id, e != .offline { showSold = true }
+    }
+
     private func webIfWanted(_ id: UUID) async {
-        guard !Task.isCancelled, rules.autoWeb, items.first(where: { $0.id == id })?.stage == .quick,
+        guard !Task.isCancelled, helper == .claude, rules.autoWeb, items.first(where: { $0.id == id })?.stage == .quick,
+              items.first(where: { $0.id == id })?.prices != nil,
               items.first(where: { $0.id == id })?.problem.isEmpty == true else { return }
         await web(id)
     }
@@ -169,7 +201,7 @@ final class Store {
 
     func setKey(_ k: String) {
         Keychain.key = k.trimmingCharacters(in: .whitespacesAndNewlines)
-        hasKey = !Keychain.key.isEmpty
+        helper = Helper(key: Keychain.key)
     }
 
     private func change(_ id: UUID, _ f: (inout Item) -> Void) {
@@ -204,7 +236,7 @@ private final class ExtraTime {
 
 /// The key lives in the iPhone's Keychain, on this phone only. It is never part of the app file.
 enum Keychain {
-    private static let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "flipee", kSecAttrAccount: "claude"]
+    private static let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "flipee", kSecAttrAccount: "key"]
 
     static var key: String {
         get {

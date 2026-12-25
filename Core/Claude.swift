@@ -4,19 +4,20 @@ import FoundationNetworking
 #endif
 
 enum CheckError: Error, Equatable {
-    case nothing, noKey, badKey, noCredit, busy, offline, declined, tooLong, other(Int)
+    case nothing, noKey, badKey, noCredit, limit, busy, offline, declined, tooLong, other(Int)
 
     var say: String {
         switch self {
         case .nothing: "Could not spot a clothing item. Try a clearer screenshot or type the title."
-        case .noKey: "Add your Claude key in Settings first."
-        case .badKey: "Claude did not accept the key. Check it in Settings."
+        case .noKey: "This needs the free Google key. Add it in Settings."
+        case .badKey: "That key did not work. Check it in Settings."
         case .noCredit: "The Claude account is out of credit or over its limit."
-        case .busy: "Claude is busy. Try again in a moment."
-        case .offline: "No connection. Check your internet and try again."
-        case .declined: "Claude would not price this one."
-        case .tooLong: "That took too long. Try again."
-        case .other(let n): "Something went wrong (\(n)). Try again."
+        case .limit: "Google's free limit is used up for now."
+        case .busy: "The AI is busy right now."
+        case .offline: "No connection. Check your internet."
+        case .declined: "The AI would not price this one."
+        case .tooLong: "The AI took too long."
+        case .other(let n): "Something went wrong (\(n))."
         }
     }
 }
@@ -154,8 +155,11 @@ struct Claude {
         r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
     }
 
-    private func run(_ r: URLRequest) async throws -> (Data, Int) {
-        do { return try await send(r) } catch let e as CheckError { throw e } catch let e as URLError {
+    private func run(_ r: URLRequest) async throws -> (Data, Int) { try await Claude.guarded { try await send(r) } }
+
+    /// Turns connection trouble into something we can explain.
+    static func guarded(_ job: () async throws -> (Data, Int)) async throws -> (Data, Int) {
+        do { return try await job() } catch let e as CheckError { throw e } catch let e as URLError {
             if e.code == .cancelled { throw CancellationError() }
             throw e.code == .timedOut ? CheckError.tooLong : CheckError.offline
         }

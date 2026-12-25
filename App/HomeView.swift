@@ -14,6 +14,7 @@ struct HomeView: View {
             .foregroundStyle(Color.ink)
             .tint(Color.buy)
             .sheet(isPresented: $settings) { SettingsView() }
+            .sheet(isPresented: Bindable(store).showSold) { SoldView() }
     }
 
     private var page: some View {
@@ -35,8 +36,8 @@ struct HomeView: View {
                             Label(warning, systemImage: "clock.badge.exclamationmark").font(.subheadline.weight(.semibold))
                                 .padding(16).frame(maxWidth: .infinity, alignment: .leading).glass(22)
                         }
-                        if !store.hasKey { KeyCard { settings = true } }
                         ResultCard(item: store.current)
+                        if store.helper == .none, !store.rules.hideTip, !store.items.isEmpty { TipCard { settings = true } }
                         if store.current.prices != nil { ShopCard(item: store.current); ListingsCard(item: store.current) }
                         RecentCard()
                     }
@@ -52,13 +53,17 @@ struct HomeView: View {
     }
 }
 
-private struct KeyCard: View {
+private struct TipCard: View {
+    @Environment(Store.self) private var store
     var open: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("One thing before you start").font(.headline)
-            Text("Paste your Claude key once and you're set. It stays on this phone.").foregroundStyle(Color.soft)
-            Button("Add key", action: open).buttonStyle(SoftButton())
+            Text("Want it faster?").font(.headline)
+            Text("Add a free Google key and Flipee guesses the price for you.").foregroundStyle(Color.soft)
+            HStack(spacing: 8) {
+                Button("Show me", action: open).buttonStyle(SoftButton())
+                Button("No thanks") { store.rules.hideTip = true }.buttonStyle(SoftButton())
+            }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
     }
@@ -131,18 +136,21 @@ struct ResultCard: View {
         }
     }
 
-    private var actions: some View {
-        HStack(spacing: 8) {
-            Button(againLabel) { store.again() }.buttonStyle(SoftButton())
-            PhotosPicker(selection: $tagPhotos, maxSelectionCount: 3, matching: .images) { Text("Add tag photo") }.buttonStyle(SoftButton())
+    @ViewBuilder private var actions: some View {
+        if !item.name.isEmpty { Button("See sold prices") { store.showSold = true }.buttonStyle(SoftButton(strong: true)) }
+        if store.helper != .none || item.stage == .failed {
+            HStack(spacing: 8) {
+                Button(againLabel) { store.again() }.buttonStyle(SoftButton())
+                PhotosPicker(selection: $tagPhotos, maxSelectionCount: 3, matching: .images) { Text("Add tag photo") }.buttonStyle(SoftButton())
+            }
         }
     }
 
     private var againLabel: String {
         switch item.stage {
         case .failed: "Try again"
-        case .done: "Check again"
-        default: "Check web"
+        case .quick where store.helper == .claude && item.prices != nil: "Check web"
+        default: "Check again"
         }
     }
 
@@ -205,7 +213,7 @@ struct Rail: View {
         VStack(alignment: .leading, spacing: 6) {
             GeometryReader { g in bar(g.size.width) }
             .frame(height: 126)
-            Text("Resells for \(usd(sums.range.low)) to \(usd(sums.range.high)), usually around \(usd(sums.range.typical)) (blue bar).")
+            Text(sums.range.low == sums.range.high ? "Sells for around \(usd(sums.range.typical))." : "Resells for \(usd(sums.range.low)) to \(usd(sums.range.high)), usually around \(usd(sums.range.typical)) (blue bar).")
                 .font(.subheadline).foregroundStyle(Color.soft)
         }
         .accessibilityElement(children: .ignore)
