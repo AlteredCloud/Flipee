@@ -74,63 +74,91 @@ struct ResultCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                Thumb(item: item, side: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.title3.weight(.bold))
-                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.soft) }
-                }
-            }
-            if let s = item.sums(store.rules) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(s.verdict.text).font(.system(size: 50, weight: .bold, design: .rounded)).foregroundStyle(color(s.verdict))
-                        .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
-                    Text(s.why)
-                }
-                Rail(sums: s)
-                HStack(spacing: 10) {
-                    PriceField(label: "Asking price", value: item.ask) { v in store.edit { $0.ask = v; $0.askSet = true } }
-                    PriceField(label: "Shipping to you", value: item.shipping) { v in store.edit { $0.shipping = v; $0.shippingSet = true } }
-                }
-                .id(item.id)
-                Picker("Condition", selection: Binding(get: { item.condition }, set: { v in store.edit { $0.condition = v; $0.conditionSet = true } })) {
-                    ForEach(Condition.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if !item.warnings.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(item.warnings, id: \.self) { Label($0, systemImage: "eye").font(.subheadline) }
-                    }
-                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).inset()
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if item.busy { ProgressView().controlSize(.small) }
-                Text(item.status).font(.subheadline).foregroundStyle(Color.soft)
-            }
-            if !store.showsExample, !item.busy {
-                HStack(spacing: 8) {
-                    Button(item.stage == .failed ? "Try again" : item.stage == .done ? "Check again" : "Check web") { store.again() }.buttonStyle(SoftButton())
-                    PhotosPicker(selection: $tagPhotos, maxSelectionCount: 3, matching: .images) { Text("Add tag photo") }.buttonStyle(SoftButton())
-                }
-            }
-            if case .offer(let n)? = item.sums(store.rules)?.verdict {
-                Button(copied ? "Copied" : "Copy offer message") {
-                    UIPasteboard.general.string = "Hey! Would you take $\(n) for this? I can pay right now."
-                    copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-                }
-                .buttonStyle(SoftButton())
-            }
+            heading
+            if let s = item.sums(store.rules) { answer(s) }
+            statusLine
+            if !store.showsExample, !item.busy { actions }
+            if case .offer(let n)? = item.sums(store.rules)?.verdict { copyButton(n) }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
         .animation(.snappy, value: item)
-        .sensoryFeedback(.success, trigger: item.stage) { old, new in old == .reading && (new == .quick || new == .web) }
-        .onChange(of: tagPhotos) { _, picked in
-            guard !picked.isEmpty else { return }
-            tagPhotos = []
-            Task { store.addPhotos(await load(picked)) }
+        .sensoryFeedback(.success, trigger: item.stage) { (old: Item.Stage, new: Item.Stage) in old == .reading && (new == .quick || new == .web) }
+        .onChange(of: tagPhotos) { _, picked in addTag(picked) }
+    }
+
+    private var heading: some View {
+        HStack(spacing: 14) {
+            Thumb(item: item, side: 64)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.title3.weight(.bold))
+                if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.soft) }
+            }
         }
+    }
+
+    @ViewBuilder private func answer(_ s: Sums) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(s.verdict.text).font(.system(size: 50, weight: .bold, design: .rounded)).foregroundStyle(color(s.verdict))
+                .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
+            Text(s.why)
+        }
+        Rail(sums: s)
+        HStack(spacing: 10) {
+            PriceField(label: "Asking price", value: item.ask) { v in store.edit { $0.ask = v; $0.askSet = true } }
+            PriceField(label: "Shipping to you", value: item.shipping) { v in store.edit { $0.shipping = v; $0.shippingSet = true } }
+        }
+        .id(item.id)
+        Picker("Condition", selection: condition) {
+            ForEach(Condition.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        if !item.warnings.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(item.warnings, id: \.self) { Label($0, systemImage: "eye").font(.subheadline) }
+            }
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading).inset()
+        }
+    }
+
+    private var condition: Binding<Condition> {
+        Binding(get: { item.condition }, set: { v in store.edit { $0.condition = v; $0.conditionSet = true } })
+    }
+
+    private var statusLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if item.busy { ProgressView().controlSize(.small) }
+            Text(item.status).font(.subheadline).foregroundStyle(Color.soft)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button(againLabel) { store.again() }.buttonStyle(SoftButton())
+            PhotosPicker(selection: $tagPhotos, maxSelectionCount: 3, matching: .images) { Text("Add tag photo") }.buttonStyle(SoftButton())
+        }
+    }
+
+    private var againLabel: String {
+        switch item.stage {
+        case .failed: "Try again"
+        case .done: "Check again"
+        default: "Check web"
+        }
+    }
+
+    private func copyButton(_ n: Int) -> some View {
+        Button(copied ? "Copied" : "Copy offer message") {
+            UIPasteboard.general.string = "Hey! Would you take $\(n) for this? I can pay right now."
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+        }
+        .buttonStyle(SoftButton())
+    }
+
+    private func addTag(_ picked: [PhotosPickerItem]) {
+        guard !picked.isEmpty else { return }
+        tagPhotos = []
+        Task { store.addPhotos(await load(picked)) }
     }
 
     private var title: String { item.name.isEmpty ? (item.stage == .failed ? "Could not check this one" : "Reading the listing") : item.name }
@@ -175,24 +203,31 @@ struct Rail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { g in
-                let top = max(sums.range.high, sums.cost ?? 0, sums.most) * 1.06
-                let at = { (n: Double) -> CGFloat in g.size.width * CGFloat(n / top) }
-                ZStack(alignment: .topLeading) {
-                    Capsule().fill(Color.primary.opacity(0.15)).frame(height: 12).offset(y: 56)
-                    Capsule().fill(Color.denim).frame(width: at(sums.range.high - sums.range.low), height: 12).offset(x: at(sums.range.low), y: 56)
-                    Capsule().fill(Color.ink).frame(width: 4, height: 22).offset(x: at(sums.range.typical) - 2, y: 51)
-                    if let c = sums.cost { pin(at(c), y: 42); tag("Costs you", c, at(c), g.size.width, y: 21, strong: false) }
-                    pin(at(sums.most), y: 66)
-                    tag("Max, shipped", sums.most, at(sums.most), g.size.width, y: 103, strong: true)
-                }
-            }
+            GeometryReader { g in bar(g.size.width) }
             .frame(height: 126)
             Text("Resells for \(usd(sums.range.low)) to \(usd(sums.range.high)), usually around \(usd(sums.range.typical)) (blue bar).")
                 .font(.subheadline).foregroundStyle(Color.soft)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Most to pay \(usd(sums.most)). Resells for \(usd(sums.range.low)) to \(usd(sums.range.high)).")
+    }
+
+    private func bar(_ w: CGFloat) -> some View {
+        let r = sums.range
+        let top = max(r.high, sums.cost ?? 0, sums.most) * 1.06
+        let low = w * CGFloat(r.low / top), high = w * CGFloat(r.high / top)
+        let typical = w * CGFloat(r.typical / top), most = w * CGFloat(sums.most / top)
+        return ZStack(alignment: .topLeading) {
+            Capsule().fill(Color.primary.opacity(0.15)).frame(height: 12).offset(y: 56)
+            Capsule().fill(Color.denim).frame(width: high - low, height: 12).offset(x: low, y: 56)
+            Capsule().fill(Color.ink).frame(width: 4, height: 22).offset(x: typical - 2, y: 51)
+            if let c = sums.cost {
+                pin(w * CGFloat(c / top), y: 42)
+                tag("Costs you", c, w * CGFloat(c / top), w, y: 21, strong: false)
+            }
+            pin(most, y: 66)
+            tag("Max, shipped", sums.most, most, w, y: 103, strong: true)
+        }
     }
 
     private func pin(_ x: CGFloat, y: CGFloat) -> some View { Rectangle().fill(Color.ink).frame(width: 2, height: 16).offset(x: x - 1, y: y) }
@@ -247,21 +282,8 @@ struct ShopCard: View {
                 Text("What you keep, by app").font(.headline)
                 Text("After fees and costs, if it sells for \(usd(s.range.typical)). Tap one to use it.").font(.subheadline).foregroundStyle(Color.soft).padding(.bottom, 4)
                 ForEach(s.shops) { shop in
-                    let k = Sums.keep(shop, s.range.typical, store.rules), on = shop == s.shop
-                    Button { store.edit { $0.shop = shop } } label: {
-                        HStack(spacing: 10) {
-                            Text(shop.name).frame(width: 84, alignment: .leading)
-                            GeometryReader { g in
-                                Capsule().fill(on ? Color.denim : Color.primary.opacity(0.22))
-                                    .frame(width: g.size.width * min(1, max(0.03, k / s.range.typical)), height: 12)
-                                    .frame(maxHeight: .infinity)
-                            }
-                            Text(usd(k)).fontWeight(.bold).monospacedDigit().frame(width: 58, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 10).frame(height: 46)
-                        .background(Color.primary.opacity(on ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
+                    let on = shop == s.shop
+                    Button { store.edit { $0.shop = shop } } label: { ShopRow(name: shop.name, keep: Sums.keep(shop, s.range.typical, store.rules), price: s.range.typical, on: on) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -269,6 +291,27 @@ struct ShopCard: View {
             .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
         }
     }
+}
+
+private struct ShopRow: View {
+    var name: String, keep: Double, price: Double, on: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(name).frame(width: 84, alignment: .leading)
+            GeometryReader { g in
+                Capsule().fill(on ? Color.denim : Color.primary.opacity(0.22))
+                    .frame(width: g.size.width * share, height: 12)
+                    .frame(maxHeight: .infinity)
+            }
+            Text(usd(keep)).fontWeight(.bold).monospacedDigit().frame(width: 58, alignment: .trailing)
+        }
+        .padding(.horizontal, 10).frame(height: 46)
+        .background(Color.primary.opacity(on ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private var share: CGFloat { CGFloat(min(1, max(0.03, keep / price))) }
 }
 
 struct ListingsCard: View {
@@ -299,26 +342,38 @@ struct RecentCard: View {
             if store.items.isEmpty { Text("Items you check show up here.").font(.subheadline).foregroundStyle(Color.soft) }
             LazyVStack(spacing: 2) {
                 ForEach(store.items) { i in
-                    Button { store.currentID = i.id } label: {
-                        HStack(spacing: 12) {
-                            Thumb(item: i, side: 44)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(i.name.isEmpty ? (i.stage == .failed ? (i.text.isEmpty ? "Not identified" : i.text) : "Reading...") : i.name).fontWeight(.medium).lineLimit(1)
-                                Text(i.ask.map { "Asking \(usd($0))" } ?? "No price yet").font(.footnote).foregroundStyle(Color.soft)
-                            }
-                            Spacer(minLength: 6)
-                            if let v = i.sums(store.rules)?.verdict { Text(v.text).font(.subheadline.weight(.bold)).foregroundStyle(color(v)) }
-                        }
-                        .padding(8)
-                        .background(Color.primary.opacity(i.id == store.currentID ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
+                    Button { store.currentID = i.id } label: { RecentRow(item: i, on: i.id == store.currentID, verdict: i.sums(store.rules)?.verdict) }
                     .buttonStyle(.plain)
                 }
             }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
         .confirmationDialog("Clear all recent checks?", isPresented: $sure, titleVisibility: .visible) { Button("Clear all", role: .destructive) { store.clear() } }
+    }
+}
+
+private struct RecentRow: View {
+    var item: Item, on: Bool, verdict: Verdict?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Thumb(item: item, side: 44)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).fontWeight(.medium).lineLimit(1)
+                Text(item.ask.map { "Asking \(usd($0))" } ?? "No price yet").font(.footnote).foregroundStyle(Color.soft)
+            }
+            Spacer(minLength: 6)
+            if let verdict { Text(verdict.text).font(.subheadline.weight(.bold)).foregroundStyle(color(verdict)) }
+        }
+        .padding(8)
+        .background(Color.primary.opacity(on ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private var title: String {
+        if !item.name.isEmpty { return item.name }
+        if item.stage != .failed { return "Reading..." }
+        return item.text.isEmpty ? "Not identified" : item.text
     }
 }
 
