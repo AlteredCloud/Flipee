@@ -1,0 +1,26 @@
+name: Draw the icon options
+on:
+  push:
+    paths: ['design/**', '.github/workflows/icons.yml']
+permissions:
+  contents: read
+jobs:
+  draw:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcodebuild -version
+          DEV=$(xcode-select -p)
+          TOOL="$DEV/../Applications/Icon Composer.app/Contents/Executables/ictool"
+          [ -x "$TOOL" ] || TOOL=$(find "$DEV/.." /Applications -name ictool -type f 2>/dev/null | head -1)
+          echo "tool: $TOOL"; "$TOOL" --version || true
+          mkdir out
+          for icon in design/*.icon; do
+            n=$(basename "$icon" .icon)
+            for look in Default Dark TintedDark ClearLight; do
+              "$TOOL" "$icon" --export-image --output-file "out/$n-$look.png" --platform iOS --rendition $look --width 512 --height 512 --scale 1 || echo "failed $n $look"
+            done
+          done
+          for f in out/*.png; do echo "IMG-START $(basename "$f")"; base64 -b 200 -i "$f"; echo "IMG-END"; done

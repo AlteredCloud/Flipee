@@ -1,6 +1,8 @@
 name: Build iPhone app
 on:
   push:
+    # Editing the README should not publish a new version of the app.
+    paths-ignore: ['**.md', 'design/**', '.github/workflows/icons.yml']
   workflow_dispatch:
 permissions:
   contents: read
