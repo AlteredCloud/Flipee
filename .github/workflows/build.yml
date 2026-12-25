@@ -46,6 +46,10 @@ jobs:
           path: |
             Flipee-installer.zip
             Flipee.ipa
+      - name: Print the installer so it can be read from the log
+        run: |
+          shasum -a 256 Flipee-installer.zip
+          echo "ZIP-START"; base64 -b 1000 -i Flipee-installer.zip; echo "ZIP-END"
   screenshots:
     runs-on: macos-26
     timeout-minutes: 30
