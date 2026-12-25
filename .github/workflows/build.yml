@@ -1,0 +1,71 @@
+name: Build iPhone app
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the price logic
+        run: swift test
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | grep -vE '^    |^$'
+      - name: Pack the ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Flipee.app Payload/
+          zip -qry Flipee.ipa Payload
+      - name: Take screenshots in a simulator
+        continue-on-error: true
+        run: |
+          xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build -quiet
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in sorted(d.items()) if 'iOS' in k for x in v if x['name'].startswith('iPhone')][-1])")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" sim/Build/Products/Debug-iphonesimulator/Flipee.app
+          mkdir shots
+          for look in light dark; do
+            xcrun simctl ui "$ID" appearance $look
+            xcrun simctl launch --terminate-running-process "$ID" com.flipee.app
+            sleep 8
+            xcrun simctl io "$ID" screenshot shots/$look.png
+          done
+      - name: Pack the zip for his PC
+        run: |
+          cp Flipee.ipa Install/files/
+          cd Install && zip -qr ../Flipee-installer.zip . && cd ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flipee
+          path: |
+            Flipee-installer.zip
+            Flipee.ipa
+            shots
+  try-installer:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Flipee
+      - name: Run it on a clean Windows PC
+        shell: powershell
+        run: |
+          Expand-Archive Flipee-installer.zip -DestinationPath out
+          powershell -NoProfile -ExecutionPolicy Bypass -File out/files/install.ps1 -Quiet
+          if ($LASTEXITCODE -ne 0) { throw 'The installer failed.' }
+          if (-not (Test-Path "$env:LOCALAPPDATA/Flipee/Flipee.ipa")) { throw 'No saved copy.' }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))/Refresh Flipee.lnk")) { throw 'No shortcut.' }
