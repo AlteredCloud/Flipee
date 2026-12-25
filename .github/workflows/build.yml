@@ -1,0 +1,176 @@
+name: Build iPhone app
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version && swift test
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | grep -vE '^    |^$'
+      - name: Pack the ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Flipee.app Payload/
+          zip -qry Flipee.ipa Payload
+      - name: Check the app file
+        run: |
+          plutil -p Payload/Flipee.app/Info.plist | grep -E 'Identifier|DisplayName|BundleVersion|MinimumOS|DTXcode|IconName'
+          lipo -info Payload/Flipee.app/Flipee
+          ls -lh Flipee.ipa; ls Payload/Flipee.app
+      - name: Pack the zip for his PC
+        run: |
+          echo "{\"build\": ${{ github.run_number }}, \"sha256\": \"$(shasum -a 256 Flipee.ipa | cut -d' ' -f1)\"}" > version.json
+          cat version.json; python3 -m json.tool version.json >/dev/null
+          cp Flipee.ipa version.json Install/files/
+          cd Install && zip -qr ../Flipee-installer.zip . && cd ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flipee
+          path: |
+            Flipee-installer.zip
+            Flipee.ipa
+            version.json
+      - name: Print the installer so it can be read from the log
+        run: |
+          shasum -a 256 Flipee-installer.zip
+          echo "ZIP-START"; base64 -b 1000 -i Flipee-installer.zip; echo "ZIP-END"
+  screenshots:
+    # Not needed to publish, and GitHub is often short on Macs.
+    if: github.ref != 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Take screenshots in a simulator
+        run: |
+          xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build -quiet
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in sorted(d.items()) if 'iOS' in k for x in v if x['name'].startswith('iPhone')][-1])")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" sim/Build/Products/Debug-iphonesimulator/Flipee.app
+          mkdir shots
+          for look in light dark; do
+            xcrun simctl ui "$ID" appearance $look
+            xcrun simctl launch --terminate-running-process "$ID" com.flipee.app
+            sleep 8
+            xcrun simctl io "$ID" screenshot shots/$look.png
+          done
+          xcrun simctl ui "$ID" appearance light
+          xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo
+          sleep 15
+          xcrun simctl io "$ID" screenshot shots/sold.png
+          sleep 45
+          xcrun simctl io "$ID" screenshot shots/sold-later.png
+          xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo --sold
+          sleep 12
+          xcrun simctl io "$ID" screenshot shots/answer.png
+      - name: Print small copies so they can be viewed from the log
+        run: |
+          for f in shots/*.png; do
+            sips -Z 1100 -s format jpeg -s formatOptions 60 "$f" --out small.jpg >/dev/null
+            echo "IMG-START $(basename "$f")"; base64 -b 200 -i small.jpg; echo "IMG-END"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
+  try-installer:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Flipee
+      - name: Run it on a clean Windows PC
+        shell: powershell
+        run: |
+          Expand-Archive Flipee-installer.zip -DestinationPath out
+          powershell -NoProfile -ExecutionPolicy Bypass -File out/files/install.ps1 -Quiet | Tee-Object log.txt
+          if ($LASTEXITCODE -ne 0) { throw 'The installer failed.' }
+          if (Select-String -Path log.txt -Pattern 'did not finish' -Quiet) { throw 'A download step was not recognized as done.' }
+          if (-not (Test-Path "$env:LOCALAPPDATA/Flipee/Flipee.ipa")) { throw 'No saved copy.' }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))/Refresh Flipee.lnk")) { throw 'No shortcut.' }
+  try-updates:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that updates arrive and bad ones are refused
+        shell: powershell
+        run: |
+          $mine = "$env:LOCALAPPDATA/Flipee"
+          $zip = "$PWD/Install/files"
+          Set-Content "$zip/Flipee.ipa" 'first'
+          Set-Content "$zip/version.json" '{"build": 5, "sha256": "x"}'
+          New-Item -ItemType Directory feed | Out-Null
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', 'feed' -PassThru
+          $up = $false
+          foreach ($n in 1..60) {
+            try { Invoke-WebRequest 'http://127.0.0.1:8123/' -UseBasicParsing -TimeoutSec 5 | Out-Null; $up = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $up) { throw 'The test server did not start.' }
+          Write-Host "Test server ready after $n tries"
+          function Publish-Fake($build, $text, $hash) {
+            Set-Content feed/Flipee.ipa $text
+            if (-not $hash) { $hash = (Get-FileHash feed/Flipee.ipa).Hash.ToLower() }
+            Set-Content feed/version.json "{`"build`": $build, `"sha256`": `"$hash`"}"
+          }
+          $env:FLIPEE_LOAD_ONLY = '1'
+          function Refresh($folder, $want) {
+            powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$folder/install.ps1' -Quiet -Feed 'http://127.0.0.1:8123'; Save-Copy; Get-Update" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'The refresh failed.' }
+            $got = Get-Content "$mine/Flipee.ipa" -TotalCount 1
+            Write-Host "Wanted $want, got $got"
+            if ($got -ne $want) { throw "Wanted $want, got $got" }
+          }
+          Publish-Fake 4 'older'; Refresh $zip 'first'
+          Publish-Fake 6 'newer'; Refresh $mine 'newer'
+          Publish-Fake 7 'damaged' 'abc'; Refresh $mine 'newer'
+          Refresh $zip 'newer'
+          Stop-Process $server.Id
+          Refresh $mine 'newer'
+          exit 0
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [test, build, try-installer, try-updates]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Flipee
+      - name: Publish it as the newest version
+        run: |
+          newest=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // "v0"')
+          if [ "${newest#v}" -ge "$BUILD" ]; then echo "$newest is already out."; exit 0; fi
+          gh release create "v$BUILD" Flipee-installer.zip Flipee.ipa version.json --target "$GITHUB_SHA" --latest --title "Flipee $BUILD" --notes "Open Refresh Flipee on the PC to get this version."
