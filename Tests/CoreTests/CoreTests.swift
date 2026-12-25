@@ -93,6 +93,15 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(Listing(lines: lines([("x", 0.01), ("Levis 501 jeans", 0.02), ("\u{20AC}40,00", 0.03)])).ask, "other currencies are left blank")
     }
 
+    func testUpdates() async {
+        XCTAssertTrue(Update.ready(Data(#"{"build":12,"sha256":"x"}"#.utf8), mine: 11))
+        for old in [#"{"build":11}"#, #"{"build":3}"#, #"{"build":"99"}"#, "Not Found", ""] { XCTAssertFalse(Update.ready(Data(old.utf8), mine: 11), old) }
+        let missing = await Update.check(mine: 1) { _ in (Data(#"{"build":9}"#.utf8), 404) }
+        let offline = await Update.check(mine: 1) { _ in throw URLError(.notConnectedToInternet) }
+        let found = await Update.check(mine: 1) { _ in (Data(#"{"build":9}"#.utf8), 200) }
+        XCTAssertEqual([missing, offline, found], [false, false, true])
+    }
+
     func testSearchWords() {
         XCTAssertEqual(searchWords("https://www.vinted.com/items/4938271650-nike-acg-fleece"), "nike acg fleece")
         XCTAssertEqual(searchWords("https://www.depop.com/products/thriftking-stussy-8-ball-tee/"), "thriftking stussy 8 ball tee")

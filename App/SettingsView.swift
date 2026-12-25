@@ -54,6 +54,7 @@ struct SettingsView: View {
                     Text("3. Add the Flipee action Check a screenshot.")
                     Text("4. In iPhone Settings, open Accessibility, Touch, Back Tap, and pick that shortcut.")
                 } header: { Text("Price check from any app") } footer: { Text("Then tap the back of the phone on a listing and the answer shows on top of it. This one needs a key.") }
+                Section { LabeledContent("Version", value: "\(Bundle.main.build)") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

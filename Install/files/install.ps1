@@ -1,11 +1,13 @@
 # Gets this PC ready, then walks through putting Flipee on an iPhone.
 # Works with the PowerShell built into Windows 10 and 11.
 # -Quiet skips the pauses and is only used for automatic testing.
-param([switch]$Quiet)
+# -Feed is where newer versions come from.
+param([switch]$Quiet, [string]$Feed = 'https://github.com/AlteredCloud/Flipee/releases/latest/download')
 $ErrorActionPreference = 'Stop'
 
 $myFolder = Join-Path $env:LOCALAPPDATA 'Flipee'
 $app = Join-Path $myFolder 'Flipee.ipa'
+$version = Join-Path $myFolder 'version.json'
 
 function Say($text) { Write-Host "  $text" }
 function Step($n, $text) { Write-Host ''; Write-Host "  $n of 4  $text" -ForegroundColor Yellow }
@@ -36,12 +38,42 @@ function Install-Program($id, $extra) {
     & winget @options | Out-Host
 }
 
+function Get-Build($file) {
+    try { return [int](Get-Content $file -Raw | ConvertFrom-Json).build } catch { return 0 }
+}
+
+# Swaps in the newest version, but only once it has fully arrived and matches its fingerprint.
+# If anything goes wrong, the copy already on this PC is used.
+function Get-Update {
+    Say 'Checking for a newer Flipee.'
+    $ProgressPreference = 'SilentlyContinue'
+    $newApp = "$app.new"
+    $newVersion = "$version.new"
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest "$Feed/version.json" -OutFile $newVersion -UseBasicParsing -TimeoutSec 20
+        $build = Get-Build $newVersion
+        if ($build -le (Get-Build $version)) { Say 'You have the newest one.'; return }
+        Invoke-WebRequest "$Feed/Flipee.ipa" -OutFile $newApp -UseBasicParsing -TimeoutSec 180
+        $expected = (Get-Content $newVersion -Raw | ConvertFrom-Json).sha256
+        if ((Get-FileHash $newApp -Algorithm SHA256).Hash -ne $expected) { throw 'The download was damaged.' }
+        Move-Item $newApp $app -Force
+        Move-Item $newVersion $version -Force
+        Say "Got a new one, version $build."
+    } catch { Say 'No update found. Using the copy on this PC.' }
+    finally { Remove-Item $newApp, $newVersion -Force -ErrorAction SilentlyContinue }
+}
+
 # Keeps a copy on this PC so the weekly refresh is one click.
 function Save-Copy {
     New-Item -ItemType Directory -Force $myFolder | Out-Null
     if ($PSScriptRoot -ne $myFolder) {
-        Copy-Item (Join-Path $PSScriptRoot 'Flipee.ipa') $app -Force
         Copy-Item (Join-Path $PSScriptRoot 'install.ps1') $myFolder -Force
+        $mine = Join-Path $PSScriptRoot 'version.json'
+        if (-not (Test-Path $app) -or (Get-Build $mine) -ge (Get-Build $version)) {
+            Copy-Item (Join-Path $PSScriptRoot 'Flipee.ipa') $app -Force
+            if (Test-Path $mine) { Copy-Item $mine $version -Force }
+        }
     }
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Refresh Flipee.lnk'))
@@ -55,6 +87,7 @@ function Start-Install {
     Write-Host '  Flipee for iPhone' -ForegroundColor Cyan
     if (-not (Test-Path (Join-Path $PSScriptRoot 'Flipee.ipa'))) { throw 'The app file is missing. Extract the whole zip and try again.' }
     Save-Copy
+    Get-Update
 
     Step 1 'Getting this PC ready'
     if (Test-AppleDriver) { Say 'iPhone support is already here.' }

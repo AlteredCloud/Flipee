@@ -25,7 +25,7 @@ jobs:
           set -o pipefail
           xcodebuild -project Flipee.xcodeproj -scheme Flipee -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | grep -vE '^    |^$'
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | grep -vE '^    |^$'
       - name: Pack the ipa
         run: |
           mkdir Payload
@@ -33,12 +33,14 @@ jobs:
           zip -qry Flipee.ipa Payload
       - name: Check the app file
         run: |
-          plutil -p Payload/Flipee.app/Info.plist | grep -E 'Identifier|DisplayName|MinimumOS|DTXcode|IconName'
+          plutil -p Payload/Flipee.app/Info.plist | grep -E 'Identifier|DisplayName|BundleVersion|MinimumOS|DTXcode|IconName'
           lipo -info Payload/Flipee.app/Flipee
           ls -lh Flipee.ipa; ls Payload/Flipee.app
       - name: Pack the zip for his PC
         run: |
-          cp Flipee.ipa Install/files/
+          echo "{\"build\": ${{ github.run_number }}, \"sha256\": \"$(shasum -a 256 Flipee.ipa | cut -d' ' -f1)\"}" > version.json
+          cat version.json; python3 -m json.tool version.json >/dev/null
+          cp Flipee.ipa version.json Install/files/
           cd Install && zip -qr ../Flipee-installer.zip . && cd ..
       - uses: actions/upload-artifact@v4
         with:
@@ -46,6 +48,7 @@ jobs:
           path: |
             Flipee-installer.zip
             Flipee.ipa
+            version.json
       - name: Print the installer so it can be read from the log
         run: |
           shasum -a 256 Flipee-installer.zip
@@ -109,3 +112,47 @@ jobs:
           if (Select-String -Path log.txt -Pattern 'did not finish' -Quiet) { throw 'A download step was not recognized as done.' }
           if (-not (Test-Path "$env:LOCALAPPDATA/Flipee/Flipee.ipa")) { throw 'No saved copy.' }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))/Refresh Flipee.lnk")) { throw 'No shortcut.' }
+      - name: Check that updates arrive and bad ones are refused
+        shell: powershell
+        run: |
+          $mine = "$env:LOCALAPPDATA/Flipee"
+          New-Item -ItemType Directory feed | Out-Null
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', 'feed' -PassThru
+          Start-Sleep 3
+          function Publish-Fake($build, $text, $hash) {
+            Set-Content feed/Flipee.ipa $text
+            if (-not $hash) { $hash = (Get-FileHash feed/Flipee.ipa).Hash.ToLower() }
+            Set-Content feed/version.json "{`"build`": $build, `"sha256`": `"$hash`"}"
+          }
+          function Refresh($script) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $script -Quiet -Feed 'http://127.0.0.1:8123' | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'The refresh failed.' }
+          }
+          function Expect($text) { if ((Get-Content "$mine/Flipee.ipa" -TotalCount 1) -ne $text) { throw "Expected $text" } }
+          Publish-Fake 900001 'newer'; Refresh "$mine/install.ps1"; Expect 'newer'
+          Publish-Fake 900002 'damaged' 'abc'; Refresh "$mine/install.ps1"; Expect 'newer'
+          Publish-Fake 900000 'older'; Refresh "$mine/install.ps1"; Expect 'newer'
+          Refresh 'out/files/install.ps1'; Expect 'newer'
+          Stop-Process $server.Id
+          Refresh "$mine/install.ps1"; Expect 'newer'
+          exit 0
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [test, build, try-installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Flipee
+      - name: Publish it as the newest version
+        run: |
+          newest=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // "v0"')
+          if [ "${newest#v}" -ge "$BUILD" ]; then echo "$newest is already out."; exit 0; fi
+          gh release create "v$BUILD" Flipee-installer.zip Flipee.ipa version.json --target "$GITHUB_SHA" --latest --title "Flipee $BUILD" --notes "Open Refresh Flipee on the PC to get this version."

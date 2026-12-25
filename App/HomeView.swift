@@ -2,9 +2,15 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Bundle {
+    var build: Int { Int(infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
+}
+
 struct HomeView: View {
     @Environment(Store.self) private var store
+    @Environment(\.scenePhase) private var phase
     @State private var settings = false
+    @State private var update = false
     private static let ends = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
         .flatMap { try? Data(contentsOf: $0) }.flatMap(installEnds)
 
@@ -14,6 +20,7 @@ struct HomeView: View {
             .foregroundStyle(Color.ink)
             .tint(Color.buy)
             .sheet(isPresented: $settings) { SettingsView() }
+            .task(id: phase) { if phase == .active, !update { update = await Update.check(mine: Bundle.main.build) } }
             .sheet(isPresented: Bindable(store).showSold) { SoldView() }
     }
 
@@ -34,6 +41,9 @@ struct HomeView: View {
 
                         if let warning = refreshWarning(ends: Self.ends) {
                             Label(warning, systemImage: "clock.badge.exclamationmark").font(.subheadline.weight(.semibold))
+                                .padding(16).frame(maxWidth: .infinity, alignment: .leading).glass(22)
+                        } else if update {
+                            Label("There's a new Flipee. Plug into your PC and open Refresh Flipee to get it.", systemImage: "arrow.down.circle").font(.subheadline.weight(.semibold))
                                 .padding(16).frame(maxWidth: .infinity, alignment: .leading).glass(22)
                         }
                         ResultCard(item: store.current)
