@@ -24,6 +24,7 @@ function Find-Iloader {
 
 # True when Windows can already talk to iPhones.
 function Test-AppleDriver {
+    if ($env:ProgramFiles -and (Test-Path (Join-Path (Join-Path $env:ProgramFiles 'iTunes') 'iTunes.exe'))) { return $true }
     if (Get-Service -Name 'Apple Mobile Device Service' -ErrorAction SilentlyContinue) { return $true }
     try { return [bool](Get-AppxPackage | Where-Object { $_.Name -in 'AppleInc.AppleDevices', 'AppleInc.iTunes' }) } catch { return $false }
 }
