@@ -73,6 +73,8 @@ jobs:
           xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo
           sleep 15
           xcrun simctl io "$ID" screenshot shots/sold.png
+          sleep 45
+          xcrun simctl io "$ID" screenshot shots/sold-later.png
           xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo --sold
           sleep 12
           xcrun simctl io "$ID" screenshot shots/answer.png

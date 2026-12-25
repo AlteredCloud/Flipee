@@ -18,7 +18,7 @@ struct SoldView: View {
                     Button("Done") { dismiss() }.font(.body.weight(.semibold)).frame(minWidth: 56, minHeight: 44)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                if let page { SafariPage(url: page).id(page) } else { Spacer() }
+                if let page { SafariPage(url: page) { dismiss() }.id(page) } else { Spacer() }
                 answer
             }
             .background(Color.paper)
@@ -65,10 +65,24 @@ struct SoldView: View {
 
 private struct SafariPage: UIViewControllerRepresentable {
     var url: URL
+    var close: () -> Void
+
+    func makeCoordinator() -> Closer { Closer(close) }
+
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let c = SFSafariViewController.Configuration()
         c.barCollapsingEnabled = true
-        return SFSafariViewController(url: url, configuration: c)
+        let v = SFSafariViewController(url: url, configuration: c)
+        v.delegate = context.coordinator
+        return v
     }
+
     func updateUIViewController(_ v: SFSafariViewController, context: Context) {}
+
+    /// Makes the page's own X close the whole sheet.
+    final class Closer: NSObject, SFSafariViewControllerDelegate {
+        private let close: () -> Void
+        init(_ close: @escaping () -> Void) { self.close = close }
+        func safariViewControllerDidFinish(_ controller: SFSafariViewController) { close() }
+    }
 }
