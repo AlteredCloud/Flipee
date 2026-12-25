@@ -2,7 +2,7 @@ name: Build iPhone app
 on:
   push:
     # Editing the README should not publish a new version of the app.
-    paths-ignore: ['**.md', 'design/**', '.github/workflows/icons.yml']
+    paths-ignore: ['**.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift --version && swift test
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel # The newer Macs often have a long line.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +38,9 @@ jobs:
           plutil -p Payload/Flipee.app/Info.plist | grep -E 'Identifier|DisplayName|BundleVersion|MinimumOS|DTXcode|IconName'
           lipo -info Payload/Flipee.app/Flipee
           ls -lh Flipee.ipa; ls Payload/Flipee.app
+          xcrun assetutil --info Payload/Flipee.app/Assets.car > assets.json
+          grep -oE '"(AssetType|Name|RenditionName)" : "[^"]*"' assets.json | sort | uniq -c
+          grep -q 'Icon ImageStack\|IconImageStack\|IconGroup' assets.json || { echo 'The layered icon is missing.'; exit 1; }
       - name: Pack the zip for his PC
         run: |
           echo "{\"build\": ${{ github.run_number }}, \"sha256\": \"$(shasum -a 256 Flipee.ipa | cut -d' ' -f1)\"}" > version.json
@@ -58,7 +61,7 @@ jobs:
   screenshots:
     # Not needed to publish, and GitHub is often short on Macs.
     if: github.ref != 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-26-intel # The newer Macs often have a long line.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -89,6 +92,9 @@ jobs:
           xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo --sold
           sleep 12
           xcrun simctl io "$ID" screenshot shots/answer.png
+          xcrun simctl terminate "$ID" com.flipee.app
+          sleep 5
+          xcrun simctl io "$ID" screenshot shots/home.png
       - name: Print small copies so they can be viewed from the log
         run: |
           for f in shots/*.png; do

@@ -26,7 +26,7 @@ struct HomeView: View {
 
     private var page: some View {
         ZStack {
-            Rack()
+            Backdrop()
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 14) {
@@ -207,7 +207,7 @@ struct Thumb: View {
     var body: some View {
         Group {
             if let d = item.thumb, let i = UIImage(data: d) { Image(uiImage: i).resizable().scaledToFill() }
-            else { ZStack { Color.denim; Image(systemName: "tshirt.fill").font(.system(size: side * 0.4)).foregroundStyle(.white) } }
+            else { ZStack { Color.accent; Image(systemName: "hanger").font(.system(size: side * 0.4)).foregroundStyle(.white) } }
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous))
@@ -223,7 +223,7 @@ struct Rail: View {
         VStack(alignment: .leading, spacing: 6) {
             GeometryReader { g in bar(g.size.width) }
             .frame(height: 126)
-            Text(sums.range.low == sums.range.high ? "Sells for around \(usd(sums.range.typical))." : "Resells for \(usd(sums.range.low)) to \(usd(sums.range.high)), usually around \(usd(sums.range.typical)) (blue bar).")
+            Text(sums.range.low == sums.range.high ? "Sells for around \(usd(sums.range.typical))." : "Resells for \(usd(sums.range.low)) to \(usd(sums.range.high)), usually around \(usd(sums.range.typical)) (orange bar).")
                 .font(.subheadline).foregroundStyle(Color.soft)
         }
         .accessibilityElement(children: .ignore)
@@ -237,7 +237,7 @@ struct Rail: View {
         let typical = w * CGFloat(r.typical / top), most = w * CGFloat(sums.most / top)
         return ZStack(alignment: .topLeading) {
             Capsule().fill(Color.primary.opacity(0.15)).frame(height: 12).offset(y: 56)
-            Capsule().fill(Color.denim).frame(width: high - low, height: 12).offset(x: low, y: 56)
+            Capsule().fill(Color.accent).frame(width: high - low, height: 12).offset(x: low, y: 56)
             Capsule().fill(Color.ink).frame(width: 4, height: 22).offset(x: typical - 2, y: 51)
             if let c = sums.cost {
                 pin(w * CGFloat(c / top), y: 42)
@@ -318,7 +318,7 @@ private struct ShopRow: View {
         HStack(spacing: 10) {
             Text(name).frame(width: 84, alignment: .leading)
             GeometryReader { g in
-                Capsule().fill(on ? Color.denim : Color.primary.opacity(0.22))
+                Capsule().fill(on ? Color.accent : Color.primary.opacity(0.22))
                     .frame(width: g.size.width * share, height: 12)
                     .frame(maxHeight: .infinity)
             }
@@ -414,7 +414,7 @@ struct Dock: View {
                     PhotosPicker(selection: $picked, maxSelectionCount: 4, matching: .images) { Label("Check a screenshot", systemImage: "viewfinder") }
                         .buttonStyle(SoftButton(strong: true))
                     PasteButton(supportedContentTypes: [.image, .url, .plainText]) { paste($0) }
-                        .labelStyle(.iconOnly).buttonBorderShape(.roundedRectangle(radius: 20)).controlSize(.large).tint(Color.denim)
+                        .labelStyle(.iconOnly).buttonBorderShape(.roundedRectangle(radius: 20)).controlSize(.large).tint(Color.accent)
                 }
             }
             HStack(spacing: 8) {
