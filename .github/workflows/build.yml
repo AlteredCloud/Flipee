@@ -6,11 +6,11 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: swift test
+      - run: swift --version && swift test
   build:
     runs-on: macos-26
     timeout-minutes: 30
@@ -54,6 +54,8 @@ jobs:
           shasum -a 256 Flipee-installer.zip
           echo "ZIP-START"; base64 -b 1000 -i Flipee-installer.zip; echo "ZIP-END"
   screenshots:
+    # Not needed to publish, and GitHub is often short on Macs.
+    if: github.ref != 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -112,33 +114,49 @@ jobs:
           if (Select-String -Path log.txt -Pattern 'did not finish' -Quiet) { throw 'A download step was not recognized as done.' }
           if (-not (Test-Path "$env:LOCALAPPDATA/Flipee/Flipee.ipa")) { throw 'No saved copy.' }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))/Refresh Flipee.lnk")) { throw 'No shortcut.' }
+  try-updates:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
       - name: Check that updates arrive and bad ones are refused
         shell: powershell
         run: |
           $mine = "$env:LOCALAPPDATA/Flipee"
+          $zip = "$PWD/Install/files"
+          Set-Content "$zip/Flipee.ipa" 'first'
+          Set-Content "$zip/version.json" '{"build": 5, "sha256": "x"}'
           New-Item -ItemType Directory feed | Out-Null
           $server = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', 'feed' -PassThru
-          Start-Sleep 3
+          $up = $false
+          foreach ($n in 1..60) {
+            try { Invoke-WebRequest 'http://127.0.0.1:8123/' -UseBasicParsing -TimeoutSec 5 | Out-Null; $up = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $up) { throw 'The test server did not start.' }
+          Write-Host "Test server ready after $n tries"
           function Publish-Fake($build, $text, $hash) {
             Set-Content feed/Flipee.ipa $text
             if (-not $hash) { $hash = (Get-FileHash feed/Flipee.ipa).Hash.ToLower() }
             Set-Content feed/version.json "{`"build`": $build, `"sha256`": `"$hash`"}"
           }
-          function Refresh($script) {
-            powershell -NoProfile -ExecutionPolicy Bypass -File $script -Quiet -Feed 'http://127.0.0.1:8123' | Out-Host
+          $env:FLIPEE_LOAD_ONLY = '1'
+          function Refresh($folder, $want) {
+            powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$folder/install.ps1' -Quiet -Feed 'http://127.0.0.1:8123'; Save-Copy; Get-Update" | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'The refresh failed.' }
+            $got = Get-Content "$mine/Flipee.ipa" -TotalCount 1
+            Write-Host "Wanted $want, got $got"
+            if ($got -ne $want) { throw "Wanted $want, got $got" }
           }
-          function Expect($text) { if ((Get-Content "$mine/Flipee.ipa" -TotalCount 1) -ne $text) { throw "Expected $text" } }
-          Publish-Fake 900001 'newer'; Refresh "$mine/install.ps1"; Expect 'newer'
-          Publish-Fake 900002 'damaged' 'abc'; Refresh "$mine/install.ps1"; Expect 'newer'
-          Publish-Fake 900000 'older'; Refresh "$mine/install.ps1"; Expect 'newer'
-          Refresh 'out/files/install.ps1'; Expect 'newer'
+          Publish-Fake 4 'older'; Refresh $zip 'first'
+          Publish-Fake 6 'newer'; Refresh $mine 'newer'
+          Publish-Fake 7 'damaged' 'abc'; Refresh $mine 'newer'
+          Refresh $zip 'newer'
           Stop-Process $server.Id
-          Refresh "$mine/install.ps1"; Expect 'newer'
+          Refresh $mine 'newer'
           exit 0
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [test, build, try-installer]
+    needs: [test, build, try-installer, try-updates]
     runs-on: ubuntu-latest
     permissions:
       contents: write

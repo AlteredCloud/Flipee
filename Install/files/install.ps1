@@ -60,7 +60,12 @@ function Get-Update {
         Move-Item $newApp $app -Force
         Move-Item $newVersion $version -Force
         Say "Got a new one, version $build."
-    } catch { Say 'No update found. Using the copy on this PC.' }
+    } catch {
+        Say 'No update found. Using the copy on this PC.'
+        # Kept for fixing problems later.
+        "$(Get-Date -Format s) $($_.Exception.Message)" | Set-Content (Join-Path $myFolder 'last update problem.txt')
+        if ($Quiet) { Say "Reason: $($_.Exception.Message)" }
+    }
     finally { Remove-Item $newApp, $newVersion -Force -ErrorAction SilentlyContinue }
 }
 
