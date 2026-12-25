@@ -1,2 +1,2 @@
 # Flipee
-Merry Christmas Dylan!
+Merry Christmas Dylan.
