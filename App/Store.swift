@@ -35,7 +35,6 @@ final class Store {
             }
             return i
         }
-        currentID = items.first?.id
         rules = s.rules // Last, because changing rules saves everything.
     }
 

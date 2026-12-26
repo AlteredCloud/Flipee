@@ -54,9 +54,7 @@ final class Watcher {
         // The phone would otherwise lock and stop the watching.
         UIApplication.shared.isIdleTimerDisabled = true
         loop = Task {
-            if !ProcessInfo.processInfo.arguments.contains("--watch") {
-                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            }
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             while !Task.isCancelled {
                 for h in hunts where !Task.isCancelled {
                     let wait = await look(h)
@@ -72,6 +70,14 @@ final class Watcher {
         save()
         UIApplication.shared.isIdleTimerDisabled = false
     }
+
+    #if DEBUG
+        /// For screenshots. Shows a running watch without asking Vinted anything.
+        func pretend() {
+            hunts = [Hunt(words: "carhartt detroit jacket", most: 80), Hunt(words: "stussy hoodie", most: 40)]
+            (on, checked, deals, status) = (true, 14, 1, "Last look at 10:35 AM.")
+        }
+    #endif
 
     /// Picks up where he left off when he opens the app again.
     func resume() { if wanted { start() } }

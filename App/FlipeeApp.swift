@@ -24,7 +24,7 @@ enum Demo {
     static func runIfAsked() {
         if ProcessInfo.processInfo.arguments.contains("--watch") {
             Store.shared.pretendKey()
-            Watcher.shared.keep(Hunt(words: "carhartt jacket", most: 80))
+            Watcher.shared.pretend()
         }
         guard ProcessInfo.processInfo.arguments.contains("--demo") else { return }
         let rows: [(String, CGFloat, CGFloat)] = [("thriftking", 34, 120), ("Vintage Carhartt Detroit jacket brown", 46, 1300), ("$65.00", 60, 1380),
