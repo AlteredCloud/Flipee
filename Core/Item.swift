@@ -26,6 +26,8 @@ struct Item: Codable, Identifiable, Equatable {
     var basis = Basis.memory
     var stage = Stage.reading
     var problem = ""
+    /// Set when Flipee found this on Vinted by itself.
+    var link: URL?
 
     func sums(_ rules: Rules) -> Sums? {
         prices.map { Sums(prices: $0, condition: condition, ask: ask, shipping: shipping, picked: shop, best: best, rules: rules) }
@@ -40,7 +42,7 @@ struct Item: Codable, Identifiable, Equatable {
         case .reading: return "Reading it..."
         case .web: return "Quick guess shown. Checking web prices now..."
         case .failed: return "Try again, or type the title instead."
-        case .quick where prices == nil: return "Next, see what it really sold for."
+        case .quick where prices == nil: return "Type what it usually sells for to get an answer."
         case .quick: base = "Quick guess. Check sold prices before spending much."
         case .done:
             switch basis {

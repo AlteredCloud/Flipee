@@ -27,3 +27,6 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.flipee.app.look]
+        NSPhotoLibraryUsageDescription: So one tap can check your last screenshot of a listing.
