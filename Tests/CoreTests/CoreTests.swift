@@ -135,6 +135,47 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(blocked)
     }
 
+    private func row(_ id: Int, _ title: String, _ price: String, _ more: [String: Any] = [:]) -> [String: Any] {
+        ["id": id, "title": title, "url": "/items/\(id)-x", "price": ["amount": price, "currency_code": "USD"]].merging(more) { $1 }
+    }
+
+    func testHuntRules() {
+        let h = Hunt(words: "stussy", most: 50, brand: "Stussy", sizes: "L, XL")
+        func why(_ t: String, _ p: String, _ m: [String: Any] = [:]) -> String? { h.whySkip(Find(row(1, t, p, m))!) }
+        XCTAssertNil(why("Stüssy boxy hoodie", "30", ["brand_title": "Stüssy", "size_title": "L / US 12-14"]))
+        XCTAssertNil(why("Hoodie", "30"))
+        XCTAssertEqual(why("Kids' hoodie", "30"), "has kids")
+        XCTAssertEqual(why("Empty shoe box only", "30"), "has box only")
+        XCTAssertEqual(why("Hoodie", "49", ["total_item_price": ["amount": "52.10"]]), "over your price")
+        XCTAssertEqual(why("Hoodie", "30", ["brand_title": "Nike"]), "brand is Nike")
+        XCTAssertEqual(why("Hoodie", "30", ["size_title": "S"]), "size is S")
+        XCTAssertEqual(why("Hoodie", "30", ["status": "Satisfactory"]), "condition is Satisfactory")
+    }
+
+    func testVintedSearch() async throws {
+        let rows = [row(7, "Jacket", "45.5", ["service_fee": ["amount": 3], "photo": ["url": "https://images.vinted.net/a.jpg"]]),
+                    row(8, "Ad", "10", ["content_source": "catalog_promoted_items"]), row(9, "Elsewhere", "10", ["url": "https://example.com/items/9"])]
+        let body = try JSONSerialization.data(withJSONObject: ["items": rows])
+        var asked: [String] = []
+        let v = Vinted { r in
+            asked.append(r.url!.host!)
+            if r.url!.host == "www.vinted.com" { return (Data(), 200, nil) }
+            return asked.count == 1 ? (Data(), 401, nil) : (body, 200, nil)
+        }
+        let got = try await v.newest(Hunt(words: "detroit jacket", most: 60))
+        XCTAssertEqual(asked, ["api.vinted.com", "www.vinted.com", "api.vinted.com"])
+        XCTAssertEqual(got.map(\.id), [7])
+        XCTAssertEqual(got[0].total, 48.5)
+        XCTAssertEqual(got[0].url.absoluteString, "https://www.vinted.com/items/7-x")
+        XCTAssertTrue(Vinted.address(Hunt(words: "a & b", most: 60)).absoluteString.contains("price_to=60"))
+
+        func trouble(_ code: Int, _ wait: Double?) async -> Vinted.Trouble? {
+            do { _ = try await Vinted { _ in (Data("{}".utf8), code, wait) }.newest(Hunt()); return nil } catch { return error as? Vinted.Trouble }
+        }
+        let slow = await trouble(429, 900), no = await trouble(403, nil), odd = await trouble(200, nil), down = await trouble(502, nil)
+        XCTAssertEqual([slow, no, odd, down], [.refused(wait: 900), .refused(wait: 600), .changed, .offline])
+    }
+
     func testSoldPriceHePicked() {
         var i = Item(); i.ask = 40
         i.setSold(100)

@@ -20,6 +20,7 @@ struct HomeView: View {
             .foregroundStyle(Color.ink)
             .tint(Color.buy)
             .sheet(isPresented: $settings) { SettingsView() }
+            .onChange(of: phase) { if phase == .background { Watcher.shared.askForLater() } }
             .task(id: phase) { if phase == .active, !update { update = await Update.check(mine: Bundle.main.build) } }
             .sheet(isPresented: Bindable(store).showSold) { SoldView() }
     }
@@ -47,7 +48,8 @@ struct HomeView: View {
                                 .padding(16).frame(maxWidth: .infinity, alignment: .leading).glass(22)
                         }
                         if store.helper == .none { KeyCard() }
-                        if !store.showsExample { ResultCard(item: store.current).id(store.current.id) } else if store.helper != .none { StartCard() }
+                        if !store.showsExample { ResultCard(item: store.current).id(store.current.id) }
+                        if store.helper != .none { WatchCard() }
                         if !store.items.isEmpty { RecentCard() }
                     }
                     .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 20)
@@ -98,17 +100,6 @@ struct KeyPaste: View {
     }
 }
 
-/// Shown before the first check.
-private struct StartCard: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Should you buy it?").font(.title2.weight(.bold))
-            Text("Screenshot a listing, come back here and tap the big button. Copied links work too.").foregroundStyle(Color.soft)
-        }
-        .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
-    }
-}
-
 // MARK: The answer
 
 struct ResultCard: View {
@@ -121,6 +112,7 @@ struct ResultCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             heading
+            if let link = item.link { Link(destination: link) { Label("Open in Vinted", systemImage: "arrow.up.right") }.buttonStyle(SoftButton(strong: true)) }
             if let s = item.sums(store.rules) { answer(s) } else if !item.busy, !item.name.isEmpty { asks }
             if case .offer(let n)? = item.sums(store.rules)?.verdict { copyButton(n) }
             statusLine
@@ -407,7 +399,7 @@ struct RecentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Recent checks").font(.headline)
+                Text("Deals and checks").font(.headline)
                 Spacer()
                 if !store.items.isEmpty { Button("Clear") { sure = true }.font(.subheadline).frame(minHeight: 44) }
             }
@@ -420,7 +412,7 @@ struct RecentCard: View {
             }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
-        .confirmationDialog("Clear all recent checks?", isPresented: $sure, titleVisibility: .visible) { Button("Clear all", role: .destructive) { store.clear() } }
+        .confirmationDialog("Clear all deals and checks?", isPresented: $sure, titleVisibility: .visible) { Button("Clear all", role: .destructive) { store.clear() } }
     }
 }
 

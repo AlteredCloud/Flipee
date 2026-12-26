@@ -26,6 +26,8 @@ struct Item: Codable, Identifiable, Equatable {
     var basis = Basis.memory
     var stage = Stage.reading
     var problem = ""
+    /// Set when Flipee found this on Vinted by itself.
+    var link: URL?
 
     func sums(_ rules: Rules) -> Sums? {
         prices.map { Sums(prices: $0, condition: condition, ask: ask, shipping: shipping, picked: shop, best: best, rules: rules) }

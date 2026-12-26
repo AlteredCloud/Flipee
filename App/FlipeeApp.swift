@@ -1,8 +1,11 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 struct FlipeeApp: App {
+    init() { UNUserNotificationCenter.current().delegate = Alerts.shared }
+
     var body: some Scene {
         WindowGroup {
             HomeView().environment(Store.shared)
@@ -10,6 +13,7 @@ struct FlipeeApp: App {
                 .task { Demo.runIfAsked() }
             #endif
         }
+        .backgroundTask(.appRefresh(Watcher.job)) { await Watcher.shared.lookOnce() }
     }
 }
 
@@ -18,6 +22,10 @@ struct FlipeeApp: App {
 @MainActor
 enum Demo {
     static func runIfAsked() {
+        if ProcessInfo.processInfo.arguments.contains("--watch") {
+            Store.shared.pretendKey()
+            Watcher.shared.keep(Hunt(words: "carhartt jacket", most: 80))
+        }
         guard ProcessInfo.processInfo.arguments.contains("--demo") else { return }
         let rows: [(String, CGFloat, CGFloat)] = [("thriftking", 34, 120), ("Vintage Carhartt Detroit jacket brown", 46, 1300), ("$65.00", 60, 1380),
                                                   ("+ $8.50 shipping", 34, 1470), ("Size L, used good", 34, 1530), ("Buy now", 44, 1700)]

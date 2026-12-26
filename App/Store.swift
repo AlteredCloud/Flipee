@@ -62,6 +62,29 @@ final class Store {
         return done
     }
 
+    /// Prices something found on Vinted. Returns it only when it is worth buying, and saves only those.
+    func price(_ f: Find, shipping: Double) async throws -> Item? {
+        guard helper != .none else { throw CheckError.noKey }
+        let key = Keychain.key, page = await Page.read(f.url)
+        var pic = page?.photo
+        if pic == nil, let u = f.photo { pic = try? await URLSession.shared.data(from: u).0 }
+        let jpeg: Data? = if let pic { await Photo.shrink(pic) } else { nil }
+        let text = f.text + (page.map { "\n" + $0.page.about } ?? ""), pics = jpeg.map { [$0] } ?? []
+        let a = try await helper == .claude ? Claude(key: key).quick(images: pics, text: text) : Gemini(key: key).quick(images: pics, text: text)
+        guard !a.fake, a.confidence != "low" else { return nil }
+        var i = Item()
+        (i.text, i.link, i.ask, i.askSet, i.shipping, i.shippingSet, i.stage) = (text, f.url, f.total, true, shipping, true, .quick)
+        try i.take(a)
+        guard i.sums(rules)?.verdict == .buy else { return nil }
+        i.thumb = jpeg.flatMap(Photo.thumb)
+        photos[i.id] = pics
+        insert(i)
+        save()
+        return i
+    }
+
+    func show(_ id: UUID) { if items.contains(where: { $0.id == id }) { currentID = id } }
+
     @ObservationIgnored private var lastError: [UUID: CheckError] = [:]
 
     func addPhotos(_ new: [Data]) {
@@ -82,14 +105,18 @@ final class Store {
         var i = Item()
         i.text = text
         i.thumb = images.first.flatMap(Photo.thumb)
-        items.insert(i, at: 0)
-        for gone in items.dropFirst(50) { work[gone.id]?.cancel(); photos[gone.id] = nil }
-        items = Array(items.prefix(50))
+        insert(i)
         photos[i.id] = images
         currentID = i.id
         note = ""
         save()
         return i
+    }
+
+    private func insert(_ i: Item) {
+        items.insert(i, at: 0)
+        for gone in items.dropFirst(50) { work[gone.id]?.cancel(); photos[gone.id] = nil }
+        items = Array(items.prefix(50))
     }
 
     private func run(_ id: UUID, _ job: @escaping @MainActor () async -> Void) {
