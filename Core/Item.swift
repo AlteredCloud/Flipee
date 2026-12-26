@@ -40,7 +40,7 @@ struct Item: Codable, Identifiable, Equatable {
         case .reading: return "Reading it..."
         case .web: return "Quick guess shown. Checking web prices now..."
         case .failed: return "Try again, or type the title instead."
-        case .quick where prices == nil: return "Next, see what it really sold for."
+        case .quick where prices == nil: return "Type what it usually sells for to get an answer."
         case .quick: base = "Quick guess. Check sold prices before spending much."
         case .done:
             switch basis {

@@ -1,4 +1,5 @@
 import Observation
+import Photos
 import Security
 import UIKit
 
@@ -43,10 +44,6 @@ final class Store {
     func start(images: [Data], text: String) {
         let t = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         guard !images.isEmpty || !t.isEmpty else { note = "Add a screenshot or type a title first."; return }
-        if images.isEmpty, linkHasNoName(t) {
-            note = "That link has no item name in it, and the app can't open links. Use a screenshot."
-            return
-        }
         let i = add(images: images, text: t)
         check(i.id)
     }
@@ -58,7 +55,7 @@ final class Store {
         guard helper != .none else { throw CheckError.noKey }
         guard let jpeg = await Photo.shrink(image) else { throw CheckError.nothing }
         let i = add(images: [jpeg], text: "")
-        await quick(i.id, open: false)
+        await quick(i.id)
         guard let done = items.first(where: { $0.id == i.id }), done.prices != nil else {
             throw lastError[i.id] ?? CheckError.nothing
         }
@@ -105,23 +102,39 @@ final class Store {
         }
     }
 
-    private func quick(_ id: UUID, open: Bool = true) async {
+    private func quick(_ id: UUID) async {
         change(id) { $0.stage = .reading; $0.problem = "" }
-        guard let i = items.first(where: { $0.id == id }) else { return }
+        await openLink(id)
+        guard !Task.isCancelled, let i = items.first(where: { $0.id == id }) else { return }
+        if photos[id]?.isEmpty != false, linkHasNoName(i.text) {
+            change(id) { $0.stage = .failed; $0.problem = "That link would not open. Use a screenshot instead." }
+            return
+        }
         let key = Keychain.key, pics = photos[id] ?? []
-        guard helper != .none else { await readOnPhone(i, because: nil, open: open); return }
+        guard helper != .none else { await readOnPhone(i, because: nil); return }
         do {
             let a = try await helper == .claude ? Claude(key: key).quick(images: pics, text: i.text) : Gemini(key: key).quick(images: pics, text: i.text)
             guard !Task.isCancelled else { return }
             try update(id) { try $0.take(a); $0.stage = .quick; $0.basis = .memory; $0.sources = [] }
         } catch let e as CheckError where e != .nothing {
-            await readOnPhone(i, because: e, open: open)
+            await readOnPhone(i, because: e)
         } catch { fail(id, error) }
         save()
     }
 
-    /// Needs no key and has no limit. Finds the title and price, then shows him real sold listings.
-    private func readOnPhone(_ i: Item, because e: CheckError?, open: Bool) async {
+    /// Opens a pasted listing link once, for its photo, title and price.
+    private func openLink(_ id: UUID) async {
+        guard photos[id]?.isEmpty != false, let i = items.first(where: { $0.id == id }), let url = Page.link(in: i.text),
+              let found = await Page.read(url), !Task.isCancelled else { return }
+        if let d = found.photo, let j = await Photo.shrink(d) {
+            photos[id] = [j]
+            change(id) { $0.thumb = Photo.thumb(j) }
+        }
+        change(id) { $0.text = found.page.text }
+    }
+
+    /// The backup for when there is no AI. It finds the title and price, and he fills in what it sells for.
+    private func readOnPhone(_ i: Item, because e: CheckError?) async {
         let pics = photos[i.id] ?? []
         let found = pics.isEmpty ? Listing(title: searchWords(i.text)) : await Reader.read(pics)
         guard !Task.isCancelled else { return }
@@ -138,10 +151,9 @@ final class Store {
             if !$0.askSet { $0.ask = found.ask ?? $0.ask }
             if !$0.shippingSet { $0.shipping = found.shipping ?? $0.shipping }
             $0.stage = .quick
-            $0.problem = e.map { "\($0.say) You can still see what it sold for." } ?? ""
+            $0.problem = e?.say ?? ""
         }
         save()
-        if open, !words.isEmpty, currentID == i.id, e != .offline { showSold = true }
     }
 
     private func webIfWanted(_ id: UUID) async {
@@ -198,6 +210,21 @@ final class Store {
         (items, photos, work, currentID) = ([], [:], [:], nil)
         save()
     }
+
+    /// Tests the key first, so he never ends up with one that does not work. Returns what went wrong, or nil.
+    func addKey(from pasted: String) async -> String? {
+        guard let k = findKey(in: pasted) else { return "No key in that. Copy the message with the key again." }
+        do {
+            if Helper(key: k) == .claude { try await Claude(key: k).testKey() } else { try await Gemini(key: k).testKey() }
+        } catch { return error as? CheckError == .badKey ? "Google did not accept that key. Copy it again." : (error as? CheckError ?? .other(0)).say }
+        setKey(k)
+        if !showsExample, current.prices == nil { again() }
+        return nil
+    }
+
+    #if DEBUG
+        func pretendKey() { helper = .google }
+    #endif
 
     func setKey(_ k: String) {
         Keychain.key = k.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -262,6 +289,26 @@ enum Photo {
         await Task.detached(priority: .userInitiated) {
             UIImage(data: d).flatMap { fit($0, long: 1568) }?.jpegData(compressionQuality: 0.8)
         }.value
+    }
+
+    enum Last { case found(Data), none, notAllowed }
+
+    static func lastScreenshot() async -> Last {
+        let access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard access == .authorized || access == .limited else { return .notAllowed }
+        let o = PHFetchOptions()
+        o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        o.predicate = NSPredicate(format: "(mediaSubtypes & %d) != 0", PHAssetMediaSubtype.photoScreenshot.rawValue)
+        o.fetchLimit = 1
+        guard let shot = PHAsset.fetchAssets(with: .image, options: o).firstObject else { return .none }
+        let how = PHImageRequestOptions()
+        how.isNetworkAccessAllowed = true
+        how.deliveryMode = .highQualityFormat
+        let d: Data? = await withCheckedContinuation { c in
+            PHImageManager.default().requestImageDataAndOrientation(for: shot, options: how) { d, _, _, _ in c.resume(returning: d) }
+        }
+        guard let d, let j = await shrink(d) else { return .none }
+        return .found(j)
     }
 
     static func thumb(_ d: Data) -> Data? {

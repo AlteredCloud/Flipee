@@ -27,3 +27,4 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: So one tap can check your last screenshot of a listing.

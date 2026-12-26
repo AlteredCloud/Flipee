@@ -89,12 +89,10 @@ jobs:
           done
           xcrun simctl ui "$ID" appearance light
           xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo
-          sleep 15
-          xcrun simctl io "$ID" screenshot shots/sold.png
-          sleep 45
-          xcrun simctl io "$ID" screenshot shots/sold-later.png
-          xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo --sold
-          sleep 12
+          sleep 25
+          xcrun simctl io "$ID" screenshot shots/no-key.png
+          xcrun simctl launch --terminate-running-process "$ID" com.flipee.app --demo --answer
+          sleep 25
           xcrun simctl io "$ID" screenshot shots/answer.png
           xcrun simctl terminate "$ID" com.flipee.app
           sleep 5
@@ -124,6 +122,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File out/files/install.ps1 -Quiet | Tee-Object log.txt
           if ($LASTEXITCODE -ne 0) { throw 'The installer failed.' }
           if (Select-String -Path log.txt -Pattern 'did not finish' -Quiet) { throw 'A download step was not recognized as done.' }
+          if (-not (Get-Service -Name 'Apple Mobile Device Service' -ErrorAction SilentlyContinue)) { throw 'The Apple part that talks to iPhones is missing.' }
           if (-not (Test-Path "$env:LOCALAPPDATA/Flipee/Flipee.ipa")) { throw 'No saved copy.' }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))/Refresh Flipee.lnk")) { throw 'No shortcut.' }
   try-updates:

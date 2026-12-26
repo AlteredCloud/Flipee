@@ -25,8 +25,8 @@ function Find-Iloader {
 }
 
 # True when Windows can already talk to iPhones.
+# iTunes can install without the part that talks to iPhones, so iTunes.exe alone proves nothing.
 function Test-AppleDriver {
-    if ($env:ProgramFiles -and (Test-Path (Join-Path (Join-Path $env:ProgramFiles 'iTunes') 'iTunes.exe'))) { return $true }
     if (Get-Service -Name 'Apple Mobile Device Service' -ErrorAction SilentlyContinue) { return $true }
     try { return [bool](Get-AppxPackage | Where-Object { $_.Name -in 'AppleInc.AppleDevices', 'AppleInc.iTunes' }) } catch { return $false }
 }
@@ -100,6 +100,10 @@ function Start-Install {
         Say 'Installing iTunes so Windows can see your iPhone. Say yes if Windows asks.'
         Install-Program 'Apple.iTunes' @()
         if (-not (Test-AppleDriver)) {
+            Say 'Adding the Apple part that talks to iPhones. Say yes if Windows asks.'
+            Install-Program 'Apple.AppleMobileDeviceSupport' @()
+        }
+        if (-not (Test-AppleDriver)) {
             Say 'That did not finish. Opening the iTunes download page. Install it, then come back.'
             if (-not $Quiet) { Start-Process 'https://apple.co/ms' }
             Wait-Enter 'Press Enter when iTunes is installed'
@@ -119,7 +123,7 @@ function Start-Install {
 
     Step 2 'Plug in your iPhone'
     Say 'Use a cable. Unlock the phone and tap Trust if it asks.'
-    Wait-Enter 'Press Enter when it is plugged in'
+    Wait-Enter 'When it is plugged in, click this window and press Enter'
 
     Step 3 'Sign in'
     Say 'iloader is opening. Pick your iPhone, then sign in with an Apple ID.'

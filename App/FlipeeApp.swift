@@ -29,11 +29,17 @@ enum Demo {
             for (text, size, y) in rows { (text as NSString).draw(at: CGPoint(x: 40, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: size)]) }
         }
         Store.shared.start(images: [picture], text: "")
-        guard ProcessInfo.processInfo.arguments.contains("--sold") else { return }
+        guard ProcessInfo.processInfo.arguments.contains("--answer") else { return }
+        let range = { (a: Int, b: Int, c: Int) in "{\"low\":\(a),\"typical\":\(b),\"high\":\(c)}" }
+        let json = """
+        {"found":true,"name":"Carhartt Detroit jacket, brown","detail":"Size L, blanket lined","search":"Carhartt Detroit jacket brown L","condition":"good",
+        "ask":65,"shipping":8.5,"speed":"fast","confidence":"high","best":["grailed","ebay"],"warnings":["Check the cuffs and collar for fraying"],
+        "prices":{"new":\(range(150, 185, 230)),"good":\(range(95, 125, 165)),"worn":\(range(50, 70, 95))}}
+        """
         Task {
-            try? await Task.sleep(for: .seconds(4))
-            Store.shared.edit { $0.setSold(125) }
-            Store.shared.showSold = false
+            while Store.shared.current.busy { try? await Task.sleep(for: .seconds(0.5)) }
+            Store.shared.pretendKey()
+            if let a = try? Answer(json: json) { Store.shared.edit { try? $0.take(a); $0.problem = "" } }
         }
     }
 }

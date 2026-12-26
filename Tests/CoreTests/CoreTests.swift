@@ -108,6 +108,33 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(searchWords(" \u{1F525} Levi's 501 (W32) | rare!! "), "Levi's 501 W32 rare")
     }
 
+    func testFindsKey() {
+        let key = "AIza" + String(repeating: "x", count: 35)
+        XCTAssertEqual(findKey(in: "yo heres the key: \(key)\npaste it in flipee"), key)
+        XCTAssertEqual(findKey(in: " \(key)\n"), key)
+        XCTAssertEqual(findKey(in: String(repeating: "k", count: 40)), String(repeating: "k", count: 40))
+        XCTAssertNil(findKey(in: "https://www.vinted.com/items/123-jacket"))
+        XCTAssertNil(findKey(in: "merry christmas"))
+    }
+
+    func testReadsListingPages() async {
+        let html = """
+        <html><head><meta property="og:title" content="Carhartt Detroit jacket &amp; hood"/><meta content='Size L, "good"' name="description">
+        <meta property="og:image" content="https://images.vinted.net/a.jpg"><script>{"offers":{"price":"45.50"}}</script></head></html>
+        """
+        let page = Page(html: html)
+        XCTAssertEqual(page?.text, "Carhartt Detroit jacket & hood\nPrice: 45.50 USD\nSize L, \"good\"")
+        XCTAssertNil(Page(html: "<html><title>Just a moment...</title></html>"))
+        XCTAssertEqual(Page.link(in: "Look: https://www.vinted.com/items/12-a?x=1 nice")?.host, "www.vinted.com")
+        XCTAssertNil(Page.link(in: "https://example.com/items/1"))
+        XCTAssertNil(Page.link(in: "http://www.vinted.com/items/12"))
+        let url = URL(string: "https://www.vinted.com/items/12")!
+        let got = await Page.read(url) { r in (r.url!.path == "/a.jpg" ? Data([1, 2]) : Data(html.utf8), 200) }
+        XCTAssertEqual(got?.photo, Data([1, 2]))
+        let blocked = await Page.read(url) { _ in (Data(html.utf8), 403) }
+        XCTAssertNil(blocked)
+    }
+
     func testSoldPriceHePicked() {
         var i = Item(); i.ask = 40
         i.setSold(100)

@@ -46,10 +46,9 @@ struct HomeView: View {
                             Label("There's a new Flipee. Plug into your PC and open Refresh Flipee to get it.", systemImage: "arrow.down.circle").font(.subheadline.weight(.semibold))
                                 .padding(16).frame(maxWidth: .infinity, alignment: .leading).glass(22)
                         }
-                        ResultCard(item: store.current)
-                        if store.helper == .none, !store.rules.hideTip, !store.items.isEmpty { TipCard { settings = true } }
-                        if store.current.prices != nil { ShopCard(item: store.current); ListingsCard(item: store.current) }
-                        RecentCard()
+                        if store.helper == .none { KeyCard() }
+                        if !store.showsExample { ResultCard(item: store.current).id(store.current.id) } else if store.helper != .none { StartCard() }
+                        if !store.items.isEmpty { RecentCard() }
                     }
                     .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 20)
                     .frame(maxWidth: 640).frame(maxWidth: .infinity)
@@ -63,17 +62,48 @@ struct HomeView: View {
     }
 }
 
-private struct TipCard: View {
+/// The one thing Flipee needs. It stays at the top until it is done.
+struct KeyCard: View {
     @Environment(Store.self) private var store
-    var open: () -> Void
+    @State private var trouble = ""
+    @State private var testing = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Want it faster?").font(.headline)
-            Text("Add a free Google key and Flipee guesses the price for you.").foregroundStyle(Color.soft)
-            HStack(spacing: 8) {
-                Button("Show me", action: open).buttonStyle(SoftButton())
-                Button("No thanks") { store.rules.hideTip = true }.buttonStyle(SoftButton())
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Paste your key to start").font(.title2.weight(.bold))
+            Text("Copy the message with the Google key in it, then tap Paste. You only do this once.").foregroundStyle(Color.soft)
+            KeyPaste(trouble: $trouble, testing: $testing)
+            if testing { Label("Testing it...", systemImage: "hourglass").font(.subheadline) }
+            if !trouble.isEmpty { Text(trouble).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pass) }
+            Link("I don't have one. Get a free key from Google.", destination: URL(string: "https://aistudio.google.com/apikey")!).font(.subheadline).underline()
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
+    }
+}
+
+struct KeyPaste: View {
+    @Environment(Store.self) private var store
+    @Binding var trouble: String
+    @Binding var testing: Bool
+
+    var body: some View {
+        PasteButton(payloadType: String.self) { found in
+            Task { @MainActor in
+                testing = true
+                trouble = await store.addKey(from: found.joined(separator: " ")) ?? ""
+                testing = false
             }
+        }
+        .buttonBorderShape(.capsule).controlSize(.large).tint(Color.accent).disabled(testing)
+    }
+}
+
+/// Shown before the first check.
+private struct StartCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Should you buy it?").font(.title2.weight(.bold))
+            Text("Screenshot a listing, come back here and tap the big button. Copied links work too.").foregroundStyle(Color.soft)
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
     }
@@ -85,15 +115,17 @@ struct ResultCard: View {
     @Environment(Store.self) private var store
     @State private var tagPhotos: [PhotosPickerItem] = []
     @State private var copied = false
+    @State private var more = false
     var item: Item
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             heading
-            if let s = item.sums(store.rules) { answer(s) }
-            statusLine
-            if !store.showsExample, !item.busy { actions }
+            if let s = item.sums(store.rules) { answer(s) } else if !item.busy, !item.name.isEmpty { asks }
             if case .offer(let n)? = item.sums(store.rules)?.verdict { copyButton(n) }
+            statusLine
+            if item.stage == .failed || (item.prices == nil && !item.busy && store.helper != .none) { Button("Try again") { store.again() }.buttonStyle(SoftButton()) }
+            if item.prices != nil, !item.busy { extras }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
         .animation(.snappy, value: item)
@@ -117,21 +149,29 @@ struct ResultCard: View {
                 .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
             Text(s.why)
         }
-        Rail(sums: s)
-        HStack(spacing: 10) {
-            PriceField(label: "Asking price", value: item.ask) { v in store.edit { $0.ask = v; $0.askSet = true } }
-            PriceField(label: "Shipping to you", value: item.shipping) { v in store.edit { $0.shipping = v; $0.shippingSet = true } }
-        }
-        .id(item.id)
-        Picker("Condition", selection: condition) {
-            ForEach(Condition.allCases) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
+        asks
         if !item.warnings.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(item.warnings, id: \.self) { Label($0, systemImage: "eye").font(.subheadline) }
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading).inset()
+        }
+    }
+
+    /// The numbers he can fix by hand. The answer changes as he types.
+    @ViewBuilder private var asks: some View {
+        HStack(spacing: 10) {
+            PriceField(label: "Asking price", value: item.ask) { v in store.edit { $0.ask = v; $0.askSet = true } }
+            PriceField(label: "Shipping", value: item.shipping) { v in store.edit { $0.shipping = v; $0.shippingSet = true } }
+            PriceField(label: "Resells for", value: item.prices?[item.condition].typical.rounded()) { v in if let v { store.edit { $0.setSold(v) } } }
+        }
+        if item.prices != nil {
+            Picker("Condition", selection: condition) {
+                ForEach(Condition.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+        } else {
+            Button("Look up sold prices on eBay") { store.showSold = true }.buttonStyle(SoftButton())
         }
     }
 
@@ -147,12 +187,26 @@ struct ResultCard: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if !item.name.isEmpty { Button("See sold prices") { store.showSold = true }.buttonStyle(SoftButton(strong: true)) }
-        if store.helper != .none || item.stage == .failed {
+        if store.helper != .none {
             HStack(spacing: 8) {
                 Button(againLabel) { store.again() }.buttonStyle(SoftButton())
                 PhotosPicker(selection: $tagPhotos, maxSelectionCount: 3, matching: .images) { Text("Add tag photo") }.buttonStyle(SoftButton())
             }
+        }
+    }
+
+    @ViewBuilder private var extras: some View {
+        Button { withAnimation(.snappy) { more.toggle() } } label: {
+            HStack { Text(more ? "Less" : "More"); Spacer(); Image(systemName: more ? "chevron.up" : "chevron.down") }
+                .font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if more {
+            if let s = item.sums(store.rules) { Rail(sums: s) }
+            Button("Look up sold prices on eBay") { store.showSold = true }.buttonStyle(SoftButton())
+            actions
+            ShopCard(item: item)
+            ListingsCard(item: item)
         }
     }
 
@@ -306,7 +360,7 @@ struct ShopCard: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
         }
     }
 }
@@ -342,7 +396,7 @@ struct ListingsCard: View {
             }
             ForEach(item.sources, id: \.self) { s in Link(s.title, destination: s.url).font(.subheadline).underline().multilineTextAlignment(.leading).frame(minHeight: 36) }
         }
-        .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
     }
 }
 
@@ -411,14 +465,16 @@ struct Dock: View {
             }
             if !typing {
                 HStack(spacing: 8) {
-                    PhotosPicker(selection: $picked, maxSelectionCount: 4, matching: .images) { Label("Check a screenshot", systemImage: "viewfinder") }
+                    Button { Task { await last() } } label: { Label("Check my last screenshot", systemImage: "viewfinder") }
                         .buttonStyle(SoftButton(strong: true))
+                    PhotosPicker(selection: $picked, maxSelectionCount: 4, matching: .images) { Image(systemName: "photo.on.rectangle") }
+                        .buttonStyle(SoftButton()).frame(width: 56).accessibilityLabel("Pick photos")
                     PasteButton(supportedContentTypes: [.image, .url, .plainText]) { paste($0) }
                         .labelStyle(.iconOnly).buttonBorderShape(.roundedRectangle(radius: 20)).controlSize(.large).tint(Color.accent)
                 }
             }
             HStack(spacing: 8) {
-                TextField("Or type a title or paste a link", text: $text).focused($typing).submitLabel(.go).onSubmit(go)
+                TextField("Or paste a link or type a title", text: $text).focused($typing).submitLabel(.go).onSubmit(go)
                     .padding(.horizontal, 14).frame(height: 46).inset(15)
                 if !text.isEmpty { Button("Check", action: go).buttonStyle(SoftButton()).frame(width: 92) }
             }
@@ -431,6 +487,15 @@ struct Dock: View {
             guard !p.isEmpty else { return }
             picked = []
             Task { send(await load(p)) }
+        }
+    }
+
+    /// One tap from screenshot to answer. If he says no to photo access, the picker still works.
+    private func last() async {
+        switch await Photo.lastScreenshot() {
+        case .found(let d): send([d])
+        case .none: store.note = "No screenshots yet. Take one of a listing first."
+        case .notAllowed: store.note = "Flipee can't see your photos. Allow it in iPhone Settings, or use the photo button."
         }
     }
 
