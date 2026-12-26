@@ -21,6 +21,7 @@ struct HomeView: View {
             .tint(Color.buy)
             .sheet(isPresented: $settings) { SettingsView() }
             .onChange(of: phase) { if phase == .background { Watcher.shared.askForLater() } }
+            .onChange(of: phase, initial: true) { if phase == .active { Watcher.shared.resume() } }
             .task(id: phase) { if phase == .active, !update { update = await Update.check(mine: Bundle.main.build) } }
             .sheet(isPresented: Bindable(store).showSold) { SoldView() }
     }

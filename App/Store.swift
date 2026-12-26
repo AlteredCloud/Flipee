@@ -62,10 +62,21 @@ final class Store {
         return done
     }
 
+    @ObservationIgnored private var noPagesUntil = Date.distantPast
+
     /// Prices something found on Vinted. Returns it only when it is worth buying, and saves only those.
     func price(_ f: Find, shipping: Double) async throws -> Item? {
         guard helper != .none else { throw CheckError.noKey }
-        let key = Keychain.key, page = await Page.read(f.url)
+        let key = Keychain.key
+        var page: (page: Page, photo: Data?)?
+        if noPagesUntil < Date() {
+            page = await Page.read(f.url) { r in
+                let got = try await Claude.overNetwork(r)
+                // Vinted said no to opening listings, so use only the search results for a while.
+                if [401, 403, 429].contains(got.1) { noPagesUntil = Date(timeIntervalSinceNow: 900) }
+                return got
+            }
+        }
         var pic = page?.photo
         if pic == nil, let u = f.photo { pic = try? await URLSession.shared.data(from: u).0 }
         let jpeg: Data? = if let pic { await Photo.shrink(pic) } else { nil }
@@ -142,6 +153,14 @@ final class Store {
         do {
             let a = try await helper == .claude ? Claude(key: key).quick(images: pics, text: i.text) : Gemini(key: key).quick(images: pics, text: i.text)
             guard !Task.isCancelled else { return }
+            if a.fake {
+                change(id) {
+                    ($0.name, $0.detail, $0.prices, $0.stage) = (a.name, a.detail, nil, .failed)
+                    $0.problem = "This looks fake, so skip it." + (a.warnings.first.map { " " + $0 + "." } ?? "")
+                }
+                save()
+                return
+            }
             try update(id) { try $0.take(a); $0.stage = .quick; $0.basis = .memory; $0.sources = [] }
         } catch let e as CheckError where e != .nothing {
             await readOnPhone(i, because: e)
