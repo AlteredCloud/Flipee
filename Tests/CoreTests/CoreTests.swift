@@ -157,23 +157,37 @@ final class CoreTests: XCTestCase {
                     row(8, "Ad", "10", ["content_source": "catalog_promoted_items"]), row(9, "Elsewhere", "10", ["url": "https://example.com/items/9"])]
         let body = try JSONSerialization.data(withJSONObject: ["items": rows])
         var asked: [String] = []
-        let v = Vinted { r in
+        var pass = false
+        let v = Vinted(send: { r in
             asked.append(r.url!.host!)
-            if r.url!.host == "www.vinted.com" { return (Data(), 200, nil) }
-            return asked.count == 1 ? (Data(), 401, nil) : (body, 200, nil)
-        }
+            if r.url!.host == "www.vinted.com" { pass = true; return (Data(), 200, nil) }
+            return (body, 200, nil)
+        }, hasPass: { pass })
         let got = try await v.newest(Hunt(words: "detroit jacket", most: 60))
-        XCTAssertEqual(asked, ["api.vinted.com", "www.vinted.com", "api.vinted.com"])
+        XCTAssertEqual(asked, ["www.vinted.com", "api.vinted.com"], "gets a guest pass before searching")
+        _ = try await v.newest(Hunt(words: "detroit jacket"))
+        XCTAssertEqual(asked.count, 3, "and keeps it")
+        XCTAssertEqual(Vinted.page(Hunt(words: "a b", most: 60)).absoluteString, "https://www.vinted.com/catalog?search_text=a%20b&order=newest_first&price_to=60&currency=USD")
+
+        var tries = 0
+        let old = Vinted(send: { r in
+            if r.url!.host == "www.vinted.com" { return (Data(), 200, nil) }
+            tries += 1
+            return tries == 1 ? (Data(), 401, nil) : (body, 200, nil)
+        }, hasPass: { true })
+        let renewed = try await old.newest(Hunt(words: "x"))
+        XCTAssertEqual(renewed.count, 1, "an expired pass is renewed once")
         XCTAssertEqual(got.map(\.id), [7])
         XCTAssertEqual(got[0].total, 48.5)
         XCTAssertEqual(got[0].url.absoluteString, "https://www.vinted.com/items/7-x")
         XCTAssertTrue(Vinted.address(Hunt(words: "a & b", most: 60)).absoluteString.contains("price_to=60"))
 
         func trouble(_ code: Int, _ wait: Double?) async -> Vinted.Trouble? {
-            do { _ = try await Vinted { _ in (Data("{}".utf8), code, wait) }.newest(Hunt()); return nil } catch { return error as? Vinted.Trouble }
+            do { _ = try await Vinted(send: { _ in (Data("{}".utf8), code, wait) }, hasPass: { true }).newest(Hunt()); return nil } catch { return error as? Vinted.Trouble }
         }
         let slow = await trouble(429, 900), no = await trouble(403, nil), odd = await trouble(200, nil), down = await trouble(502, nil)
-        XCTAssertEqual([slow, no, odd, down], [.refused(wait: 900), .refused(wait: 600), .changed, .offline])
+        XCTAssertEqual([slow, no, odd, down], [.refused(wait: 900, what: "search 429"), .refused(wait: 600, what: "search 403"), .changed, .offline])
+        do { _ = try await Vinted(send: { _ in (Data(), 403, nil) }, hasPass: { false }).newest(Hunt()); XCTFail("should refuse") } catch { XCTAssertEqual(error as? Vinted.Trouble, .refused(wait: 600, what: "home 403")) }
     }
 
     func testSoldPriceHePicked() {

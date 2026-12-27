@@ -33,6 +33,10 @@ struct WatchCard: View {
             if !watcher.status.isEmpty {
                 Text(watcher.on ? "\(watcher.status) Priced \(watcher.checked), found \(watcher.deals) worth buying." : watcher.status).font(.subheadline).foregroundStyle(Color.soft)
             }
+            if watcher.notBefore > Date(), let h = watcher.hunts.first {
+                Link(destination: Vinted.page(h)) { Text("See newest on Vinted") }.buttonStyle(SoftButton(strong: true))
+                Text("Screenshot anything good, then tap Check my last screenshot.").font(.subheadline).foregroundStyle(Color.soft)
+            }
             if watcher.on { Text("Keep Flipee open for live alerts. The screen stays on.").font(.footnote).foregroundStyle(Color.soft) }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading).glass()

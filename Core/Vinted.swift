@@ -76,10 +76,12 @@ struct Find: Equatable {
 
 /// Reads Vinted's public search, without his login. When Vinted says no, it stops and waits.
 struct Vinted {
-    enum Trouble: Error, Equatable { case refused(wait: Double), offline, changed }
+    enum Trouble: Error, Equatable { case refused(wait: Double, what: String), offline, changed }
 
     /// Data, status code, and the seconds Vinted asked us to wait, if it did.
     var send: (URLRequest) async throws -> (Data, Int, Double?) = Vinted.overNetwork
+    /// Whether Vinted has already handed this app a guest pass.
+    var hasPass: () -> Bool = { Vinted.session.configuration.httpCookieStorage?.cookies?.contains { $0.name == "access_token_web" && ($0.expiresDate ?? .distantFuture) > Date() } ?? false }
 
     /// Its own cookies, kept apart from everything else on the phone.
     private static let session = URLSession(configuration: .ephemeral)
@@ -91,20 +93,36 @@ struct Vinted {
     }
 
     func newest(_ h: Hunt) async throws -> [Find] {
+        // Search needs the guest pass that the home page gives every visitor.
+        let had = hasPass()
+        if !had { try await visit() }
         var (d, code, wait) = try await get(Vinted.address(h))
-        if code == 401 {
-            // Search needs the visitor cookie that the home page hands out.
-            let home = try await get(URL(string: "https://www.vinted.com/")!)
-            guard home.1 == 200 else { throw Trouble.refused(wait: home.2 ?? 600) }
+        if code == 401, had, wait == nil {
+            // The pass ran out. Get a new one, once.
+            try await visit()
             (d, code, wait) = try await get(Vinted.address(h))
         }
-        if [401, 403, 429].contains(code) { throw Trouble.refused(wait: max(60, wait ?? 600)) }
+        if [401, 403, 429].contains(code) { throw Trouble.refused(wait: max(60, wait ?? 600), what: "search \(code)") }
         guard code == 200, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let rows = o["items"] as? [[String: Any]] else {
             throw code >= 500 ? Trouble.offline : Trouble.changed
         }
         let finds = rows.compactMap(Find.init)
         if !rows.isEmpty, finds.isEmpty, !rows.contains(where: { $0["promoted"] as? Bool == true }) { throw Trouble.changed }
         return finds
+    }
+
+    private func visit() async throws {
+        let (_, code, wait) = try await get(URL(string: "https://www.vinted.com/")!)
+        if code >= 500 { throw Trouble.offline }
+        guard code == 200 else { throw Trouble.refused(wait: max(60, wait ?? 600), what: "home \(code)") }
+    }
+
+    /// The same search on Vinted's own site, newest first, for him to look through himself.
+    static func page(_ h: Hunt) -> URL {
+        var c = URLComponents(string: "https://www.vinted.com/catalog")!
+        c.queryItems = [URLQueryItem(name: "search_text", value: h.words), URLQueryItem(name: "order", value: "newest_first")]
+            + (h.most.map { [URLQueryItem(name: "price_to", value: String(format: "%.0f", $0.rounded(.up))), URLQueryItem(name: "currency", value: "USD")] } ?? [])
+        return c.url!
     }
 
     static func address(_ h: Hunt) -> URL {

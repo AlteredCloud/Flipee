@@ -24,6 +24,8 @@ final class Watcher {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var refusals = 0
     @ObservationIgnored private var limits = 0
+    /// Set when Vinted says no, so turning watching off and on does not skip the wait.
+    private(set) var notBefore = Date.distantPast
     /// He turned watching on and has not turned it off, even if iPhone closed the app since.
     @ObservationIgnored private var wanted = false
     private static let gap = 20.0
@@ -96,14 +98,19 @@ final class Watcher {
     /// One look at one search. Returns how long to wait before the next one.
     @discardableResult
     private func look(_ h: Hunt, atMost: Int = 48) async -> Double {
+        if notBefore > Date() {
+            status = "Vinted said to wait. Looking again at \(notBefore.formatted(date: .omitted, time: .shortened))."
+            return notBefore.timeIntervalSinceNow + 1
+        }
         let finds: [Find]
         do {
             finds = try await Vinted().newest(h)
             refusals = 0
-        } catch Vinted.Trouble.refused(let wait) {
+        } catch Vinted.Trouble.refused(let wait, let what) {
+            notBefore = Date(timeIntervalSinceNow: wait)
             refusals += 1
-            if refusals >= 3 { stop("Vinted keeps saying no, so watching is off. Try again later."); return 0 }
-            status = "Vinted asked for a break. Looking again in \(max(1, Int(wait / 60))) min."
+            if refusals >= 3 { stop("Vinted keeps saying no (\(what)), so watching is off. Use See newest on Vinted for now."); return 0 }
+            status = "Vinted said no (\(what)). Looking again at \(notBefore.formatted(date: .omitted, time: .shortened))."
             return wait
         } catch Vinted.Trouble.changed {
             stop("Vinted changed how its search works. Flipee needs an update.")
